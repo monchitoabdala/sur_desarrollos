@@ -33,6 +33,7 @@ import {
   DataTable,
   DataTableColumn,
   FilterBar,
+  FloatingToast,
   RowActionsMenu,
 } from "@/components/ui";
 
@@ -1007,11 +1008,7 @@ export default function UnidadesPage() {
         />
       </div>
 
-      {toastMsg && (
-        <div className="fixed right-6 bottom-6 z-50 rounded-xl border border-[#e4e7ec] bg-white px-4 py-3 text-sm font-medium text-[#101828] shadow-theme-lg">
-          {toastMsg}
-        </div>
-      )}
+      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
 
       {modalOpen && (
         <div

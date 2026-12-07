@@ -11,7 +11,6 @@ import React, {
 import { createPortal } from "react-dom";
 import {
   Check,
-  CheckCircle2,
   ChevronDown,
   Download,
   FileText,
@@ -37,6 +36,7 @@ import {
   DataTable,
   DataTableColumn,
   FilterBar,
+  FloatingToast,
   RowActionsMenu,
   StatusVariant,
 } from "@/components/ui";
@@ -316,11 +316,15 @@ const FRECUENCIA_POPOVER_WIDTH = 172;
 
 interface FrecuenciaGastoCellProps {
   frecuencia: FrecuenciaGasto;
+  modalidad: ModalidadGasto;
+  monto: number;
   onSelect: (frecuencia: FrecuenciaGasto) => void;
 }
 
 function FrecuenciaGastoCell({
   frecuencia,
+  modalidad,
+  monto,
   onSelect,
 }: FrecuenciaGastoCellProps) {
   const instanceId = useId();
@@ -399,7 +403,17 @@ function FrecuenciaGastoCell({
     setOpen(true);
   };
 
-  const pillClasses = FRECUENCIA_PILL_CLASSES[FRECUENCIA_VARIANTS[frecuencia]];
+  const pillClasses =
+    modalidad === "Porcentual"
+      ? FRECUENCIA_PILL_CLASSES.brand
+      : FRECUENCIA_PILL_CLASSES[FRECUENCIA_VARIANTS[frecuencia]];
+
+  const displayLabel =
+    modalidad === "Porcentual"
+      ? `Porcentual (${monto}%)`
+      : frecuencia === "Mensual"
+        ? "Fijo"
+        : frecuencia;
 
   return (
     <>
@@ -413,7 +427,7 @@ function FrecuenciaGastoCell({
           open ? "ring-2 ring-[#465fff]/20" : "hover:brightness-95"
         }`}
       >
-        <span>{frecuencia}</span>
+        <span>{displayLabel}</span>
         <ChevronDown
           className={`h-3 w-3 transition-transform ${open ? "rotate-180" : ""}`}
         />
@@ -425,7 +439,7 @@ function FrecuenciaGastoCell({
           <div
             ref={popoverRef}
             role="listbox"
-            aria-label="Seleccionar frecuencia de gasto"
+            aria-label="Seleccionar tipo de gasto"
             style={{
               position: "fixed",
               top: position.top,
@@ -437,6 +451,8 @@ function FrecuenciaGastoCell({
           >
             {FRECUENCIAS_GASTO.map((freq) => {
               const isSelected = freq === frecuencia;
+              const optionLabel =
+                freq === "Mensual" ? "Fijo (Mensual)" : freq;
               return (
                 <button
                   key={freq}
@@ -453,7 +469,7 @@ function FrecuenciaGastoCell({
                       : "text-[#344054] hover:bg-[#f9fafb] hover:text-[#101828]"
                   }`}
                 >
-                  <span>{freq}</span>
+                  <span>{optionLabel}</span>
                   {isSelected && (
                     <Check className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
                   )}
@@ -1036,34 +1052,25 @@ export default function GastosPage() {
       ),
     },
     {
-      key: "frecuencia",
-      header: "Frecuencia",
+      key: "tipo",
+      header: "Tipo",
       render: (row) => {
         const freq: FrecuenciaGasto = row.frecuencia ?? "Unico";
+        const mod: ModalidadGasto = row.modalidad ?? "Fijo";
         return (
           <FrecuenciaGastoCell
             frecuencia={freq}
+            modalidad={mod}
+            monto={row.monto}
             onSelect={(nuevaFreq) => {
               actualizarFrecuenciaGasto(row.id, nuevaFreq);
+              const label =
+                mod === "Fijo" && nuevaFreq === "Mensual" ? "Fijo" : nuevaFreq;
               showToast(
-                `Frecuencia de "${row.concepto}" actualizada a "${nuevaFreq}".`,
+                `Frecuencia de "${row.concepto}" actualizada a "${label}".`,
               );
             }}
           />
-        );
-      },
-    },
-    {
-      key: "modalidad",
-      header: "Modalidad",
-      render: (row) => {
-        const mod: ModalidadGasto = row.modalidad ?? "Fijo";
-        return mod === "Porcentual" ? (
-          <span className="text-xs font-medium text-[#465fff]">
-            Porcentual {row.monto}%
-          </span>
-        ) : (
-          <span className="text-xs font-medium text-[#344054]">Fijo $</span>
         );
       },
     },
@@ -1145,12 +1152,7 @@ export default function GastosPage() {
 
   return (
     <div className="space-y-6">
-      {toastMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
 
       {/* FilterBar + DataTable */}
       <div className="space-y-3">

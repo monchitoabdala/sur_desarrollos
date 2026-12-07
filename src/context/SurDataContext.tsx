@@ -10,6 +10,7 @@ import {
   EstadoEtapaUnidad,
   EstadoPagoInversor,
   EstadoReserva,
+  EstadoUsuario,
   FrecuenciaGasto,
   GastoExtraordinario,
   INITIAL_CATEGORIAS_GASTO,
@@ -22,6 +23,7 @@ import {
   INITIAL_PAGOS_INVERSORES_TORRE_2,
   INITIAL_RESERVAS,
   INITIAL_RESERVAS_TORRE_2,
+  INITIAL_USUARIOS,
   InversorLiquidacion,
   InversorPool,
   MESES_POOL,
@@ -30,7 +32,9 @@ import {
   MonedaOperacion,
   PagoInversorMes,
   ReservaFactura,
+  RolUsuario,
   UnidadDetalle,
+  UsuarioSistema,
 } from "@/data/sur-mock";
 
 export interface ResumenPoolMes {
@@ -91,11 +95,29 @@ export type AgregarUnidadResult =
 
 export interface NuevoInversorInput {
   nombre: string;
+  email?: string;
   cuit: string;
   unidad: string;
   porcentaje: number;
   banco: string;
   cbu: string;
+}
+
+export interface GuardarResumenInlineInput {
+  mes: MesPool;
+  cobradoNeto: number;
+  comercializadoraMantenimiento: number;
+  fiduciario: number;
+  prestadoraServiciosSeguros: number;
+  gastosExtraordinarios: number;
+}
+
+export interface NuevoUsuarioInput {
+  nombre: string;
+  email: string;
+  rol: RolUsuario;
+  alcance: string;
+  estado?: EstadoUsuario;
 }
 
 interface SurDataContextValue {
@@ -146,6 +168,7 @@ interface SurDataContextValue {
     inversorId: string,
     estadoPago: EstadoPagoInversor,
   ) => void;
+  marcarMailEnviadoMes: (mes?: MesPool, inversorIds?: string[]) => void;
   agregarGastoExtra: (input: NuevoGastoExtraInput) => void;
   agregarCategoriaGasto: (nombre: string) => void;
   cambiarCategoriaGasto: (gastoId: string, categoria: string) => void;
@@ -157,9 +180,19 @@ interface SurDataContextValue {
   actualizarPorcentajes: (
     porcentajes: Partial<ConfiguracionDeducciones>,
   ) => void;
+  guardarResumenInlineMes: (input: GuardarResumenInlineInput) => void;
+  usuarios: UsuarioSistema[];
+  agregarUsuario: (input: NuevoUsuarioInput) => UsuarioSistema;
+  actualizarUsuario: (
+    id: string,
+    patch: Partial<Omit<UsuarioSistema, "id">>,
+  ) => void;
+  cambiarEstadoUsuario: (id: string, estado: EstadoUsuario) => void;
+  eliminarUsuario: (id: string) => void;
 }
 
 const SurDataContext = createContext<SurDataContextValue | null>(null);
+let localRecordSeq = 0;
 
 function parseMesPool(mes: MesPool): { year: number; month: number } {
   const [year, month] = mes.split("-").map(Number);
@@ -241,6 +274,11 @@ function computeResumenMes(
   reservas: ReservaFactura[],
   gastosExtra: GastoExtraordinario[],
   deducciones: ConfiguracionDeducciones,
+  overrides?: {
+    cobradoNeto?: number;
+    gastosExtraordinarios?: number;
+    deducciones?: ConfiguracionDeducciones;
+  },
 ): ResumenPoolMes {
   const mesInfo = MESES_POOL.find((m) => m.id === mes);
   const reservasDelMes = reservas.filter((r) => r.mes === mes);
@@ -253,7 +291,10 @@ function computeResumenMes(
     (acc, r) => acc + r.montoNetoArs,
     0,
   );
-  const cobradoNeto = cobradas.reduce((acc, r) => acc + r.montoNetoArs, 0);
+  const cobradoNeto =
+    overrides?.cobradoNeto !== undefined
+      ? Math.max(0, Math.round(overrides.cobradoNeto))
+      : cobradas.reduce((acc, r) => acc + r.montoNetoArs, 0);
   const pendienteCobrar = pendientes.reduce(
     (acc, r) => acc + r.montoNetoArs,
     0,
@@ -270,29 +311,46 @@ function computeResumenMes(
     (g) => getAlicuotaKey(g) === "prestadoraServiciosSeguros",
   );
 
-  const deduccionComercializadora = alicuotaComercializadora
-    ? calcularMontoGastoMes(alicuotaComercializadora, cobradoNeto)
-    : Math.round(
-        cobradoNeto * (deducciones.comercializadoraMantenimiento / 100),
-      );
-  const deduccionFiduciario = alicuotaFiduciario
-    ? calcularMontoGastoMes(alicuotaFiduciario, cobradoNeto)
-    : Math.round(cobradoNeto * (deducciones.fiduciario / 100));
-  const deduccionServiciosSeguros = alicuotaPrestadora
-    ? calcularMontoGastoMes(alicuotaPrestadora, cobradoNeto)
-    : Math.round(cobradoNeto * (deducciones.prestadoraServiciosSeguros / 100));
+  const deduccionComercializadora = overrides?.deducciones
+    ? Math.round(
+        cobradoNeto *
+          (overrides.deducciones.comercializadoraMantenimiento / 100),
+      )
+    : alicuotaComercializadora
+      ? calcularMontoGastoMes(alicuotaComercializadora, cobradoNeto)
+      : Math.round(
+          cobradoNeto * (deducciones.comercializadoraMantenimiento / 100),
+        );
+  const deduccionFiduciario = overrides?.deducciones
+    ? Math.round(cobradoNeto * (overrides.deducciones.fiduciario / 100))
+    : alicuotaFiduciario
+      ? calcularMontoGastoMes(alicuotaFiduciario, cobradoNeto)
+      : Math.round(cobradoNeto * (deducciones.fiduciario / 100));
+  const deduccionServiciosSeguros = overrides?.deducciones
+    ? Math.round(
+        cobradoNeto *
+          (overrides.deducciones.prestadoraServiciosSeguros / 100),
+      )
+    : alicuotaPrestadora
+      ? calcularMontoGastoMes(alicuotaPrestadora, cobradoNeto)
+      : Math.round(
+          cobradoNeto * (deducciones.prestadoraServiciosSeguros / 100),
+        );
 
   const totalDeduccionesPorcentaje =
     deduccionComercializadora +
     deduccionFiduciario +
     deduccionServiciosSeguros;
 
-  const gastosExtraordinarios = gastosDelMes
-    .filter((g) => getAlicuotaKey(g) === null)
-    .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
+  const gastosExtraordinarios =
+    overrides?.gastosExtraordinarios !== undefined
+      ? Math.max(0, Math.round(overrides.gastosExtraordinarios))
+      : gastosDelMes
+          .filter((g) => getAlicuotaKey(g) === null)
+          .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
 
   const totalDeducciones = totalDeduccionesPorcentaje + gastosExtraordinarios;
-  const totalDistribuible = Math.max(0, cobradoNeto - totalDeducciones);
+  const totalDistribuible = cobradoNeto - totalDeducciones;
 
   return {
     mes,
@@ -313,10 +371,17 @@ function computeResumenMes(
   };
 }
 
+function getDefaultMesPool(): MesPool {
+  const now = new Date();
+  const currentKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const matched = MESES_POOL.find((m) => m.id === currentKey);
+  return matched ? matched.id : "2026-12";
+}
+
 export function SurDataProvider({ children }: { children: React.ReactNode }) {
   const [selectedDesarrollo, setSelectedDesarrollo] =
     useState<DesarrolloId>("rdls-1");
-  const [selectedMes, setSelectedMes] = useState<MesPool>("2026-08");
+  const [selectedMes, setSelectedMes] = useState<MesPool>(getDefaultMesPool);
   const [allReservas, setAllReservas] = useState<ReservaFactura[]>(() => [
     ...INITIAL_RESERVAS.map((r) => ({ ...r, desarrolloId: "rdls-1" as const })),
     ...INITIAL_RESERVAS_TORRE_2,
@@ -356,6 +421,34 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     "rdls-1": INITIAL_PAGOS_INVERSORES,
     "torre-2-rdls": INITIAL_PAGOS_INVERSORES_TORRE_2,
   });
+  const [cobradoOverrideByKey, setCobradoOverrideByKey] = useState<
+    Record<string, number>
+  >({});
+  const [gastosExtraOverrideByKey, setGastosExtraOverrideByKey] = useState<
+    Record<string, number>
+  >({});
+  const [deduccionesOverrideByKey, setDeduccionesOverrideByKey] = useState<
+    Record<string, ConfiguracionDeducciones>
+  >({});
+  const [usuarios, setUsuarios] = useState<UsuarioSistema[]>(INITIAL_USUARIOS);
+
+  const clearOverrideForKeys = (
+    setter: React.Dispatch<React.SetStateAction<Record<string, number>>>,
+    keys: string[],
+  ) => {
+    if (keys.length === 0) return;
+    setter((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const key of keys) {
+        if (key in next) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
 
   const desarrolloActual = useMemo(
     () =>
@@ -401,7 +494,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
   );
 
   const baseDeducciones = deduccionesByDesarrollo[selectedDesarrollo];
-  const deducciones = useMemo<ConfiguracionDeducciones>(() => {
+  const globalDeducciones = useMemo<ConfiguracionDeducciones>(() => {
     const comercializadoraRow = gastosExtra.find(
       (g) => getAlicuotaKey(g) === "comercializadoraMantenimiento",
     );
@@ -428,22 +521,88 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           : baseDeducciones.prestadoraServiciosSeguros,
     };
   }, [gastosExtra, baseDeducciones]);
+
+  const getDeduccionesMes = (mes: MesPool): ConfiguracionDeducciones =>
+    deduccionesOverrideByKey[`${selectedDesarrollo}:${mes}`] ??
+    globalDeducciones;
+
+  const deducciones = useMemo(
+    () =>
+      deduccionesOverrideByKey[`${selectedDesarrollo}:${selectedMes}`] ??
+      globalDeducciones,
+    [
+      deduccionesOverrideByKey,
+      selectedDesarrollo,
+      selectedMes,
+      globalDeducciones,
+    ],
+  );
   const pagosInversores = pagosByDesarrollo[selectedDesarrollo];
 
-  const getResumenMes = (mes: MesPool) =>
-    computeResumenMes(mes, reservas, gastosExtra, deducciones);
+  const getResumenMes = (mes: MesPool) => {
+    const overrideKey = `${selectedDesarrollo}:${mes}`;
+    return computeResumenMes(
+      mes,
+      reservas,
+      gastosExtra,
+      getDeduccionesMes(mes),
+      {
+        cobradoNeto: cobradoOverrideByKey[overrideKey],
+        gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
+        deducciones: deduccionesOverrideByKey[overrideKey],
+      },
+    );
+  };
 
-  const resumenMes = useMemo(
-    () => computeResumenMes(selectedMes, reservas, gastosExtra, deducciones),
-    [selectedMes, reservas, gastosExtra, deducciones],
-  );
+  const resumenMes = useMemo(() => {
+    const overrideKey = `${selectedDesarrollo}:${selectedMes}`;
+    return computeResumenMes(
+      selectedMes,
+      reservas,
+      gastosExtra,
+      globalDeducciones,
+      {
+        cobradoNeto: cobradoOverrideByKey[overrideKey],
+        gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
+        deducciones: deduccionesOverrideByKey[overrideKey],
+      },
+    );
+  }, [
+    selectedDesarrollo,
+    selectedMes,
+    reservas,
+    gastosExtra,
+    globalDeducciones,
+    cobradoOverrideByKey,
+    gastosExtraOverrideByKey,
+    deduccionesOverrideByKey,
+  ]);
 
   const resumenHistorico = useMemo(
     () =>
-      MESES_POOL.map((m) =>
-        computeResumenMes(m.id, reservas, gastosExtra, deducciones),
-      ),
-    [reservas, gastosExtra, deducciones],
+      MESES_POOL.map((m) => {
+        const overrideKey = `${selectedDesarrollo}:${m.id}`;
+        return computeResumenMes(
+          m.id,
+          reservas,
+          gastosExtra,
+          globalDeducciones,
+          {
+            cobradoNeto: cobradoOverrideByKey[overrideKey],
+            gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
+            deducciones: deduccionesOverrideByKey[overrideKey],
+          },
+        );
+      }),
+    [
+      selectedDesarrollo,
+      reservas,
+      gastosExtra,
+      globalDeducciones,
+      cobradoOverrideByKey,
+      gastosExtraOverrideByKey,
+      deduccionesOverrideByKey,
+    ],
   );
 
   const reservasMes = useMemo(
@@ -469,8 +628,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         estadoPago: pago.estadoPago,
         codigoTxn: pago.codigoTxn,
         fechaPago: pago.fechaPago,
+        mailEnviado: Boolean(pago.mailEnviado),
+        fechaMailEnviado: pago.fechaMailEnviado ?? null,
         montoLiquidar: Math.round(
-          resumenMes.totalDistribuible * (inv.porcentaje / 100),
+          Math.max(0, resumenMes.totalDistribuible) * (inv.porcentaje / 100),
         ),
       };
     });
@@ -478,6 +639,11 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
 
   const marcarCobrado = (reservaId: string) => {
     const today = new Date().toISOString().slice(0, 10);
+    const target = allReservas.find((r) => r.id === reservaId);
+    if (target) {
+      const devId = target.desarrolloId ?? "rdls-1";
+      clearOverrideForKeys(setCobradoOverrideByKey, [`${devId}:${target.mes}`]);
+    }
     setAllReservas((prev) =>
       prev.map((r) =>
         r.id === reservaId
@@ -493,6 +659,11 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
 
   const cambiarEstadoReserva = (reservaId: string, estado: EstadoReserva) => {
     const today = new Date().toISOString().slice(0, 10);
+    const target = allReservas.find((r) => r.id === reservaId);
+    if (target) {
+      const devId = target.desarrolloId ?? "rdls-1";
+      clearOverrideForKeys(setCobradoOverrideByKey, [`${devId}:${target.mes}`]);
+    }
     setAllReservas((prev) =>
       prev.map((r) =>
         r.id === reservaId
@@ -507,17 +678,18 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
   };
 
   const agregarReserva = (input: NuevaReservaInput): ReservaFactura => {
-    const nextNum = 101 + reservas.length;
+    const seq = ++localRecordSeq;
+    const nextNum = 101 + reservas.length + seq;
     const prefix = selectedDesarrollo === "torre-2-rdls" ? "T2" : "R";
     const codigo = `${prefix}-${nextNum}`;
     const tc = input.moneda === "USD" ? Math.max(1, input.tipoCambio) : 1;
     const montoOriginal = Math.round(input.noches * input.tarifaDiaria);
     const montoNetoArs = Math.round(montoOriginal * tc);
     const today = new Date().toISOString().slice(0, 10);
-    const facturaSeq = String(1841 + allReservas.length).padStart(8, "0");
+    const facturaSeq = String(1841 + allReservas.length + seq).padStart(8, "0");
 
     const nueva: ReservaFactura = {
-      id: `res-${Date.now()}`,
+      id: `res-${Date.now()}-${seq}`,
       desarrolloId: selectedDesarrollo,
       codigo,
       mes: input.mes,
@@ -538,6 +710,9 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     };
 
     setAllReservas((prev) => [nueva, ...prev]);
+    clearOverrideForKeys(setCobradoOverrideByKey, [
+      `${selectedDesarrollo}:${input.mes}`,
+    ]);
     return nueva;
   };
 
@@ -653,6 +828,9 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       id,
       desarrolloId: selectedDesarrollo,
       nombre: input.nombre.trim(),
+      email:
+        input.email?.trim() ||
+        `${input.nombre.trim().toLowerCase().replace(/[^a-z0-9]+/g, ".")}@inversor.sur.com`,
       cuit: input.cuit.trim(),
       unidad: input.unidad.trim(),
       porcentaje: Number(input.porcentaje),
@@ -672,6 +850,8 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
             estadoPago: "Pendiente",
             codigoTxn: null,
             fechaPago: null,
+            mailEnviado: false,
+            fechaMailEnviado: null,
           },
         };
       }
@@ -699,6 +879,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           ...inv,
           nombre:
             patch.nombre !== undefined ? patch.nombre.trim() : inv.nombre,
+          email: patch.email !== undefined ? patch.email.trim() : inv.email,
           cuit: patch.cuit !== undefined ? patch.cuit.trim() : inv.cuit,
           unidad:
             patch.unidad !== undefined ? patch.unidad.trim() : inv.unidad,
@@ -784,11 +965,44 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const marcarMailEnviadoMes = (mes?: MesPool, inversorIds?: string[]) => {
+    const targetMes = mes ?? selectedMes;
+    const today = new Date().toISOString().slice(0, 10);
+    const targetIds = inversorIds ?? inversores.map((inv) => inv.id);
+
+    setPagosByDesarrollo((prev) => {
+      const currentMesPagos = prev[selectedDesarrollo]?.[targetMes] ?? {};
+      const nextMesPagos: Record<string, PagoInversorMes> = {
+        ...currentMesPagos,
+      };
+
+      for (const id of targetIds) {
+        const existing = currentMesPagos[id];
+        nextMesPagos[id] = {
+          estadoPago: existing?.estadoPago ?? "Pendiente",
+          codigoTxn: existing?.codigoTxn ?? null,
+          fechaPago: existing?.fechaPago ?? null,
+          mailEnviado: true,
+          fechaMailEnviado: existing?.fechaMailEnviado ?? today,
+        };
+      }
+
+      return {
+        ...prev,
+        [selectedDesarrollo]: {
+          ...prev[selectedDesarrollo],
+          [targetMes]: nextMesPagos,
+        },
+      };
+    });
+  };
+
   const agregarGastoExtra = (input: NuevoGastoExtraInput) => {
+    const seq = ++localRecordSeq;
     const frecuencia = input.frecuencia ?? "Unico";
     const modalidad = input.modalidad ?? "Fijo";
     const nuevo: GastoExtraordinario = {
-      id: `ge-${Date.now()}`,
+      id: `ge-${Date.now()}-${seq}`,
       desarrolloId: selectedDesarrollo,
       mes: input.mes,
       fecha: input.fecha,
@@ -805,6 +1019,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       responsable: input.responsable.trim() || "Administracion Neuquen",
     };
     setAllGastosExtra((prev) => [nuevo, ...prev]);
+    const affectedKeys = MESES_POOL.filter((m) =>
+      gastoAplicaEnMes(nuevo, m.id),
+    ).map((m) => `${selectedDesarrollo}:${m.id}`);
+    clearOverrideForKeys(setGastosExtraOverrideByKey, affectedKeys);
   };
 
   const agregarCategoriaGasto = (nombre: string) => {
@@ -828,6 +1046,14 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
 
   const actualizarMontoGasto = (gastoId: string, monto: number) => {
     if (!Number.isFinite(monto)) return;
+    const target = allGastosExtra.find((g) => g.id === gastoId);
+    if (target && getAlicuotaKey(target) === null) {
+      const devId = target.desarrolloId ?? "rdls-1";
+      const affectedKeys = MESES_POOL.filter((m) =>
+        gastoAplicaEnMes(target, m.id),
+      ).map((m) => `${devId}:${m.id}`);
+      clearOverrideForKeys(setGastosExtraOverrideByKey, affectedKeys);
+    }
     setAllGastosExtra((prev) =>
       prev.map((g) => {
         if (g.id !== gastoId) return g;
@@ -903,6 +1129,83 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const guardarResumenInlineMes = (input: GuardarResumenInlineInput) => {
+    const overrideKey = `${selectedDesarrollo}:${input.mes}`;
+    setDeduccionesOverrideByKey((prev) => ({
+      ...prev,
+      [overrideKey]: {
+        comercializadoraMantenimiento: Math.max(
+          0,
+          Math.min(100, input.comercializadoraMantenimiento),
+        ),
+        fiduciario: Math.max(0, Math.min(100, input.fiduciario)),
+        prestadoraServiciosSeguros: Math.max(
+          0,
+          Math.min(100, input.prestadoraServiciosSeguros),
+        ),
+      },
+    }));
+
+    const nextCobrado = Math.max(0, Math.round(input.cobradoNeto));
+    const naturalCobrado = reservas
+      .filter((r) => r.mes === input.mes && r.estado === "Cobrado")
+      .reduce((acc, r) => acc + r.montoNetoArs, 0);
+
+    setCobradoOverrideByKey((prev) => {
+      if (nextCobrado === naturalCobrado) {
+        if (!(overrideKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[overrideKey];
+        return next;
+      }
+      return { ...prev, [overrideKey]: nextCobrado };
+    });
+
+    const nextGastosExtra = Math.max(
+      0,
+      Math.round(input.gastosExtraordinarios),
+    );
+    setGastosExtraOverrideByKey((prev) => ({
+      ...prev,
+      [overrideKey]: nextGastosExtra,
+    }));
+  };
+
+  const agregarUsuario = (input: NuevoUsuarioInput): UsuarioSistema => {
+    const estadoInicial: EstadoUsuario = input.estado ?? "Pendiente";
+    const nuevo: UsuarioSistema = {
+      id: `usr-${Date.now()}-${++localRecordSeq}`,
+      nombre: input.nombre.trim(),
+      email: input.email.trim(),
+      rol: input.rol,
+      alcance: input.alcance.trim(),
+      estado: estadoInicial,
+      ultimoAcceso:
+        estadoInicial === "Activo" ? "Recien creado" : "Invitacion enviada",
+    };
+    setUsuarios((prev) => [nuevo, ...prev]);
+    return nuevo;
+  };
+
+  const actualizarUsuario = (
+    id: string,
+    patch: Partial<Omit<UsuarioSistema, "id">>,
+  ) => {
+    setUsuarios((prev) =>
+      prev.map((u) => (u.id === id ? { ...u, ...patch } : u)),
+    );
+  };
+
+  const cambiarEstadoUsuario = (id: string, estado: EstadoUsuario) => {
+    setUsuarios((prev) =>
+      prev.map((u) => (u.id === id ? { ...u, estado } : u)),
+    );
+  };
+
+  const eliminarUsuario = (id: string) => {
+    setUsuarios((prev) => prev.filter((u) => u.id !== id));
+  };
+
   return (
     <SurDataContext.Provider
       value={{
@@ -937,12 +1240,19 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         actualizarPorcentajeInversor,
         registrarPagoInversor,
         cambiarEstadoPagoInversor,
+        marcarMailEnviadoMes,
         agregarGastoExtra,
         agregarCategoriaGasto,
         cambiarCategoriaGasto,
         actualizarMontoGasto,
         actualizarFrecuenciaGasto,
         actualizarPorcentajes,
+        guardarResumenInlineMes,
+        usuarios,
+        agregarUsuario,
+        actualizarUsuario,
+        cambiarEstadoUsuario,
+        eliminarUsuario,
       }}
     >
       {children}

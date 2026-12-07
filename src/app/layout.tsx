@@ -19,6 +19,11 @@ export const metadata: Metadata = {
   title: "Sur Desarrollos | Pool de Rentas",
   description:
     "Plataforma de administracion del Pool de Rentas RDLS 1 en Rincon de los Sauces, Neuquen.",
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+  },
 };
 
 export default function RootLayout({

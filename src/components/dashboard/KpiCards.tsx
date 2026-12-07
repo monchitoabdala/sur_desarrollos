@@ -29,26 +29,28 @@ export function KpiCards({ resumen, inversoresCount }: KpiCardsProps) {
       ? Math.round((resumen.totalDistribuible / resumen.cobradoNeto) * 100)
       : 0;
 
+  const isNetoPositivo = resumen.totalDistribuible >= 0;
+
   const cards = [
     {
       title: "Facturado Total",
       value: formatArs(resumen.facturadoTotal),
       subtitle: `${resumen.totalReservas} ${resumen.totalReservas === 1 ? "reserva emitida" : "reservas emitidas"} en ${resumen.label}`,
       icon: FileText,
-      iconBg: "bg-[#ecf3ff]",
-      iconColor: "text-[#465fff]",
+      iconBg: "bg-[#f2f4f7]",
+      iconColor: "text-[#344054]",
       badgeText: "Devengado",
-      badgeClass: "border-[#c2d6ff] bg-[#ecf3ff] text-[#465fff]",
+      badgeClass: "border-[#e4e7ec] bg-[#f9fafb] text-[#475467]",
     },
     {
       title: "Cobrado Percibido",
       value: formatArs(resumen.cobradoNeto),
       subtitle: `${resumen.reservasCobradas} cobradas (${porcentajeCobrado}% del facturado)`,
       icon: CheckCircle2,
-      iconBg: "bg-emerald-50",
-      iconColor: "text-emerald-600",
+      iconBg: "bg-[#ecf3ff]",
+      iconColor: "text-[#465fff]",
       badgeText: `${porcentajeCobrado}% cobrado`,
-      badgeClass: "border-emerald-200 bg-emerald-50 text-emerald-700",
+      badgeClass: "border-[#c2d6ff] bg-[#ecf3ff] text-[#465fff]",
     },
     {
       title: "Pendiente de Cobro a Operadoras",
@@ -71,10 +73,12 @@ export function KpiCards({ resumen, inversoresCount }: KpiCardsProps) {
       value: formatArs(resumen.totalDistribuible),
       subtitle: `${porcentajeDistribuible}% neto sobre percibido · ${inversoresCount} inversores`,
       icon: Landmark,
-      iconBg: "bg-[#ecf3ff]",
-      iconColor: "text-[#465fff]",
+      iconBg: isNetoPositivo ? "bg-emerald-50" : "bg-rose-50",
+      iconColor: isNetoPositivo ? "text-emerald-600" : "text-rose-600",
       badgeText: "Neto Pool",
-      badgeClass: "border-[#c2d6ff] bg-[#ecf3ff] text-[#465fff]",
+      badgeClass: isNetoPositivo
+        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+        : "border-rose-200 bg-rose-50 text-rose-700",
     },
   ];
 

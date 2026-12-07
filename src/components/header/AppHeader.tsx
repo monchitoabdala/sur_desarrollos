@@ -3,28 +3,44 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronRight, Menu, MoreHorizontal } from "lucide-react";
+import {
+  ChevronRight,
+  Menu,
+  MoreHorizontal,
+  PanelLeftClose,
+  PanelLeftOpen,
+} from "lucide-react";
 import { useSurData } from "@/context/SurDataContext";
 import { NotificationDropdown } from "@/components/header/NotificationDropdown";
 import { UserDropdown } from "@/components/header/UserDropdown";
 
 interface AppHeaderProps {
   onOpenMobileSidebar: () => void;
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
   onNotify?: (msg: string) => void;
+  onLogout?: () => void;
 }
 
 const BREADCRUMB_LABELS: Record<string, string> = {
-  "/": "Resumen",
+  "/": "Tendencia del Pool",
   "/liquidacion": "Inversores",
+  "/liquidacion/nueva": "Cargar liquidacion",
   "/unidades": "Unidades",
   "/facturacion": "Control de Cobros",
   "/gastos": "Gastos",
   "/portal": "Portal Inversor",
+  "/roles": "Usuarios y Roles",
+  "/configuracion": "Parámetros del Pool",
+  "/perfil": "Mi Perfil",
 };
 
 export function AppHeader({
   onOpenMobileSidebar,
+  sidebarCollapsed = false,
+  onToggleSidebar,
   onNotify,
+  onLogout,
 }: AppHeaderProps) {
   const pathname = usePathname();
   const { inversores } = useSurData();
@@ -59,7 +75,7 @@ export function AppHeader({
         { label: `Depto ${codigo}` },
       ];
     }
-    return [{ label: BREADCRUMB_LABELS[normalizedPath] ?? "Resumen" }];
+    return [{ label: BREADCRUMB_LABELS[normalizedPath] ?? "Tendencia del Pool" }];
   })();
 
   return (
@@ -75,6 +91,29 @@ export function AppHeader({
             className="flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e4e7ec] bg-white text-[#667085] shadow-theme-xs transition-colors hover:bg-[#f9fafb] hover:text-[#101828] lg:hidden"
           >
             <Menu className="h-5 w-5" />
+          </button>
+
+          {/* Desktop sidebar collapse/expand button */}
+          <button
+            type="button"
+            onClick={onToggleSidebar}
+            aria-label={
+              sidebarCollapsed
+                ? "Expandir barra lateral"
+                : "Colapsar barra lateral"
+            }
+            title={
+              sidebarCollapsed
+                ? "Expandir barra lateral"
+                : "Colapsar barra lateral"
+            }
+            className="hidden h-9 w-9 items-center justify-center rounded-[10px] border border-[#e4e7ec] bg-white text-[#667085] shadow-theme-xs transition-colors hover:bg-[#f9fafb] hover:text-[#101828] lg:flex"
+          >
+            {sidebarCollapsed ? (
+              <PanelLeftOpen className="h-4 w-4" />
+            ) : (
+              <PanelLeftClose className="h-4 w-4" />
+            )}
           </button>
 
           {/* Mobile brand label */}
@@ -105,7 +144,7 @@ export function AppHeader({
                 aria-current="page"
                 className="whitespace-nowrap font-medium text-[#101828]"
               >
-                Resumen
+                Tendencia del Pool
               </span>
             ) : (
               <>
@@ -113,7 +152,7 @@ export function AppHeader({
                   href="/"
                   className="whitespace-nowrap font-medium text-[#667085] transition-colors hover:text-[#101828]"
                 >
-                  Resumen
+                  Tendencia del Pool
                 </Link>
                 {breadcrumbTrail.map((item, idx) => {
                   const isLast = idx === breadcrumbTrail.length - 1;
@@ -155,8 +194,12 @@ export function AppHeader({
           <div className="flex items-center gap-2.5 sm:gap-3">
             <NotificationDropdown />
             <UserDropdown
-              onSignOut={() =>
-                onNotify?.("Sesión activa en modo demostración Sur Desarrollos.")
+              onSignOut={
+                onLogout ??
+                (() =>
+                  onNotify?.(
+                    "Sesión activa en modo demostración Sur Desarrollos.",
+                  ))
               }
             />
           </div>

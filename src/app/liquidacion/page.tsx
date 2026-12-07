@@ -12,7 +12,6 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
   Check,
-  CheckCircle2,
   ChevronDown,
   Download,
   ExternalLink,
@@ -31,6 +30,8 @@ import {
   DataTable,
   DataTableColumn,
   FilterBar,
+  FloatingToast,
+  PendingChangesPopup,
   RowActionItem,
   RowActionsMenu,
   ToolbarActionItem,
@@ -345,7 +346,7 @@ function UnidadHoverCell({
       <span className="inline-flex cursor-default items-center gap-1.5 rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#344054] transition-colors hover:border-[#d0d5dd] hover:bg-white">
         <span>{row.unidad}</span>
         {extraCount > 0 && (
-          <span className="rounded-full bg-[#ecf3ff] px-1.5 py-0.5 text-[10px] font-medium text-[#465fff]">
+          <span className="rounded-full bg-[#f2f4f7] px-1.5 py-0.5 text-[10px] font-medium text-[#475467]">
             +{extraCount} mas
           </span>
         )}
@@ -676,6 +677,7 @@ export default function LiquidacionPage() {
     deducciones,
     inversoresLiquidacion,
     agregarInversor,
+    actualizarInversor,
     actualizarPorcentajeInversor,
     registrarPagoInversor,
     cambiarEstadoPagoInversor,
@@ -700,11 +702,12 @@ export default function LiquidacionPage() {
   const [comprobanteTarget, setComprobanteTarget] =
     useState<InversorLiquidacion | null>(null);
 
-  // Modal Nuevo Inversor
-  const [nuevoInversorOpen, setNuevoInversorOpen] = useState<boolean>(false);
+  // Inline Nuevo / Editar Inversor
+  const DRAFT_INVERSOR_ID = "__draft_inversor__";
+  const [isAddingInline, setIsAddingInline] = useState<boolean>(false);
+  const [editingInversorId, setEditingInversorId] = useState<string | null>(null);
   const [invNombre, setInvNombre] = useState<string>("");
   const [invCuit, setInvCuit] = useState<string>("");
-  const [invDeptoSelect, setInvDeptoSelect] = useState<string>("");
   const [invUnidad, setInvUnidad] = useState<string>("");
   const [invPorcentaje, setInvPorcentaje] = useState<string>("");
   const [invBanco, setInvBanco] = useState<string>("");
@@ -780,6 +783,40 @@ export default function LiquidacionPage() {
     });
   }, [inversoresLiquidacion, activeTab, bancoFilter, searchValue]);
 
+  const tableData = useMemo<InversorLiquidacion[]>(() => {
+    if (!isAddingInline) return filteredInversores;
+    const pct = Number(invPorcentaje.replace(",", ".")) || 0;
+    const draft: InversorLiquidacion = {
+      id: DRAFT_INVERSOR_ID,
+      desarrolloId: desarrolloActual.id,
+      nombre: invNombre,
+      email: "",
+      porcentaje: pct,
+      unidad: invUnidad,
+      cbu: invCbu,
+      banco: invBanco,
+      cuit: invCuit,
+      estadoPago: "Pendiente",
+      codigoTxn: null,
+      fechaPago: null,
+      montoLiquidar: Math.round(
+        Math.max(0, resumenMes.totalDistribuible) * (pct / 100),
+      ),
+    };
+    return [draft, ...filteredInversores];
+  }, [
+    isAddingInline,
+    filteredInversores,
+    desarrolloActual.id,
+    invNombre,
+    invPorcentaje,
+    invUnidad,
+    invCbu,
+    invBanco,
+    invCuit,
+    resumenMes.totalDistribuible,
+  ]);
+
   const handleExportCsv = () => {
     const headers = [
       "Inversor",
@@ -822,22 +859,39 @@ export default function LiquidacionPage() {
     );
   };
 
-  const openNuevoInversorModal = () => {
+  const openNuevoInversorInline = () => {
     const defaultDepto = desarrolloActual.deptos[0] ?? "";
+    setEditingInversorId(null);
     setInvNombre("");
     setInvCuit("");
-    setInvDeptoSelect(defaultDepto);
     setInvUnidad(defaultDepto ? `Depto 50% ${defaultDepto}` : "");
     setInvPorcentaje("");
     setInvBanco("");
     setInvCbu("");
     setInvError(null);
-    setNuevoInversorOpen(true);
+    setIsAddingInline(true);
   };
 
-  const handleAgregarInversor = (e: React.FormEvent) => {
-    e.preventDefault();
-    const porcentajeNum = Number(invPorcentaje);
+  const startEditInversor = (row: InversorLiquidacion) => {
+    setIsAddingInline(false);
+    setEditingInversorId(row.id);
+    setInvNombre(row.nombre);
+    setInvCuit(row.cuit);
+    setInvUnidad(row.unidad);
+    setInvPorcentaje(String(row.porcentaje));
+    setInvBanco(row.banco);
+    setInvCbu(row.cbu);
+    setInvError(null);
+  };
+
+  const cancelInlineForm = () => {
+    setIsAddingInline(false);
+    setEditingInversorId(null);
+    setInvError(null);
+  };
+
+  const handleSaveInlineInversor = () => {
+    const porcentajeNum = Number(invPorcentaje.replace(",", "."));
     if (
       !invNombre.trim() ||
       !invCuit.trim() ||
@@ -853,6 +907,21 @@ export default function LiquidacionPage() {
       return;
     }
 
+    if (editingInversorId) {
+      actualizarInversor(editingInversorId, {
+        nombre: invNombre,
+        cuit: invCuit,
+        unidad: invUnidad,
+        porcentaje: porcentajeNum,
+        banco: invBanco,
+        cbu: invCbu,
+      });
+      setEditingInversorId(null);
+      setInvError(null);
+      showToast(`Ficha de ${invNombre.trim()} actualizada.`);
+      return;
+    }
+
     const creado = agregarInversor({
       nombre: invNombre,
       cuit: invCuit,
@@ -861,7 +930,8 @@ export default function LiquidacionPage() {
       banco: invBanco,
       cbu: invCbu,
     });
-    setNuevoInversorOpen(false);
+    setIsAddingInline(false);
+    setInvError(null);
     showToast(
       `Inversor ${creado.nombre} agregado a ${desarrolloActual.nombreCorto} (${creado.porcentaje}%).`,
     );
@@ -881,7 +951,7 @@ export default function LiquidacionPage() {
     {
       label: "Nuevo inversor",
       icon: <UserPlus className="h-3.5 w-3.5" />,
-      onClick: openNuevoInversorModal,
+      onClick: openNuevoInversorInline,
       variant: "primary",
     },
   ];
@@ -909,22 +979,72 @@ export default function LiquidacionPage() {
     {
       key: "nombre",
       header: "Inversor",
-      render: (row) => (
-        <div>
-          <Link
-            href={`/inversores/${row.id}`}
-            className="font-medium text-[#101828] transition-colors hover:text-[#465fff]"
-          >
-            {row.nombre}
-          </Link>
-          <p className="text-xs text-[#667085]">CUIT {row.cuit}</p>
-        </div>
-      ),
+      render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return (
+            <div className="space-y-0.5">
+              <input
+                type="text"
+                autoFocus
+                value={invNombre}
+                onChange={(e) => {
+                  setInvNombre(e.target.value);
+                  if (invError) setInvError(null);
+                }}
+                placeholder="Nombre y apellido"
+                aria-label="Nombre y apellido"
+                className="w-full border-0 bg-transparent p-0 text-sm font-medium text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+              />
+              <input
+                type="text"
+                value={invCuit}
+                onChange={(e) => {
+                  setInvCuit(e.target.value);
+                  if (invError) setInvError(null);
+                }}
+                placeholder="CUIT"
+                aria-label="CUIT"
+                className="w-full border-0 bg-transparent p-0 text-xs text-[#667085] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+              />
+            </div>
+          );
+        }
+        return (
+          <div>
+            <Link
+              href={`/inversores/${row.id}`}
+              className="font-medium text-[#101828] transition-colors hover:text-[#465fff]"
+            >
+              {row.nombre}
+            </Link>
+            <p className="text-xs text-[#667085]">CUIT {row.cuit}</p>
+          </div>
+        );
+      },
     },
     {
       key: "unidad",
       header: "Unidad",
       render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return (
+            <input
+              type="text"
+              value={invUnidad}
+              onChange={(e) => {
+                setInvUnidad(e.target.value);
+                if (invError) setInvError(null);
+              }}
+              placeholder="Ej: Depto 50% 1A"
+              aria-label="Unidad"
+              className="w-full border-0 bg-transparent p-0 text-sm text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+            />
+          );
+        }
         const entries =
           inversoresPorNombre.get(row.nombre.trim().toLowerCase()) ?? [row];
         return (
@@ -942,6 +1062,27 @@ export default function LiquidacionPage() {
       header: "% Participacion",
       align: "right",
       render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return (
+            <div className="inline-flex items-center justify-end gap-0.5 text-sm font-medium text-[#101828]">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={invPorcentaje}
+                onChange={(e) => {
+                  setInvPorcentaje(e.target.value);
+                  if (invError) setInvError(null);
+                }}
+                placeholder="12.5"
+                aria-label="Porcentaje de participacion"
+                className="[field-sizing:content] min-w-[3ch] border-0 bg-transparent p-0 text-right font-mono text-sm font-medium text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+              />
+              <span className="text-[#667085]">%</span>
+            </div>
+          );
+        }
         const entries =
           inversoresPorNombre.get(row.nombre.trim().toLowerCase()) ?? [row];
         return (
@@ -963,44 +1104,116 @@ export default function LiquidacionPage() {
       key: "montoLiquidar",
       header: "Monto Neto ARS",
       align: "right",
-      render: (row) => (
-        <span className="font-heading font-medium text-[#101828]">
-          {formatArs(row.montoLiquidar)}
-        </span>
-      ),
+      render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        const displayMonto = isInlineEditingRow
+          ? Math.round(
+              Math.max(0, resumenMes.totalDistribuible) *
+                ((Number(invPorcentaje.replace(",", ".")) || 0) / 100),
+            )
+          : row.montoLiquidar;
+        return (
+          <span className="font-heading font-medium text-[#101828]">
+            {formatArs(displayMonto)}
+          </span>
+        );
+      },
     },
     {
       key: "cbu",
       header: "CBU / Banco",
-      render: (row) => (
-        <div>
-          <CbuCopyButton cbu={row.cbu} textClassName="text-xs text-[#101828]" />
-          <p className="text-xs text-[#667085]">{row.banco}</p>
-        </div>
-      ),
+      render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return (
+            <div className="space-y-0.5">
+              <input
+                type="text"
+                value={invCbu}
+                onChange={(e) => {
+                  setInvCbu(e.target.value);
+                  if (invError) setInvError(null);
+                }}
+                placeholder="CBU (22 digitos)"
+                aria-label="CBU"
+                className="w-full border-0 bg-transparent p-0 font-mono text-xs text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+              />
+              <input
+                type="text"
+                value={invBanco}
+                onChange={(e) => {
+                  setInvBanco(e.target.value);
+                  if (invError) setInvError(null);
+                }}
+                placeholder="Banco"
+                aria-label="Banco"
+                className="w-full border-0 bg-transparent p-0 text-xs text-[#667085] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+              />
+            </div>
+          );
+        }
+        return (
+          <div>
+            <CbuCopyButton cbu={row.cbu} textClassName="text-xs text-[#101828]" />
+            <p className="text-xs text-[#667085]">{row.banco}</p>
+          </div>
+        );
+      },
     },
     {
       key: "estado",
       header: "Estado",
-      render: (row) => (
-        <EstadoQuickEditCell
-          row={row}
-          onChangeEstado={(inversorId, estadoPago) => {
-            cambiarEstadoPagoInversor(inversorId, estadoPago);
-            showToast(
-              `Estado de pago de ${row.nombre} cambiado a ${
-                estadoPago === "Pagado" ? "Transferido" : "Pendiente"
-              }.`,
-            );
-          }}
-        />
-      ),
+      render: (row) => {
+        if (row.id === DRAFT_INVERSOR_ID) {
+          return (
+            <span className="inline-flex items-center rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#344054]">
+              Nuevo
+            </span>
+          );
+        }
+        return (
+          <EstadoQuickEditCell
+            row={row}
+            onChangeEstado={(inversorId, estadoPago) => {
+              cambiarEstadoPagoInversor(inversorId, estadoPago);
+              showToast(
+                `Estado de pago de ${row.nombre} cambiado a ${
+                  estadoPago === "Pagado" ? "Transferido" : "Pendiente"
+                }.`,
+              );
+            }}
+          />
+        );
+      },
     },
     {
       key: "acciones",
       header: "Acciones",
       align: "right",
       render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={cancelInlineForm}
+                aria-label={
+                  editingInversorId
+                    ? "Cancelar edicion de ficha"
+                    : "Cancelar nuevo inversor"
+                }
+                title="Cancelar"
+                className="rounded-lg p-1.5 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        }
         const items: RowActionItem[] = [
           ...(row.estadoPago === "Pendiente"
             ? [
@@ -1016,6 +1229,11 @@ export default function LiquidacionPage() {
             label: "Ver comprobante",
             icon: <FileText className="h-3.5 w-3.5" />,
             onClick: () => setComprobanteTarget(row),
+          },
+          {
+            label: "Editar ficha",
+            icon: <Pencil className="h-3.5 w-3.5" />,
+            onClick: () => startEditInversor(row),
           },
           {
             label: "Ver ficha",
@@ -1038,12 +1256,7 @@ export default function LiquidacionPage() {
 
   return (
     <div className="space-y-6">
-      {toastMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
 
       {/* FilterBar + DataTable de Inversores */}
       <div className="space-y-3">
@@ -1077,9 +1290,15 @@ export default function LiquidacionPage() {
           toolbarActions={toolbarActions}
         />
 
+        <FloatingToast
+          message={isAddingInline || editingInversorId !== null ? invError : null}
+          variant="error"
+          onClose={() => setInvError(null)}
+        />
+
         <DataTable
           columns={columns}
-          data={filteredInversores}
+          data={tableData}
           rowKey={(row) => row.id}
           emptyText="No se encontraron inversores con los filtros aplicados."
         />
@@ -1180,169 +1399,14 @@ export default function LiquidacionPage() {
         </div>
       )}
 
-      {/* Modal: Nuevo Inversor */}
-      {nuevoInversorOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/50 p-4">
-          <div className="w-full max-w-lg rounded-xl border border-[#e4e7ec] bg-[#ffffff] shadow-theme-lg">
-            <div className="flex items-center justify-between border-b border-[#e4e7ec] px-5 py-4">
-              <div>
-                <h2 className="font-heading text-base font-semibold text-[#101828]">
-                  Nuevo Inversor
-                </h2>
-                <p className="text-xs text-[#667085]">
-                  {desarrolloActual.nombreCorto} · Alta en Pool de Renta
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setNuevoInversorOpen(false)}
-                className="rounded-lg p-1.5 text-[#667085] hover:bg-gray-100 hover:text-[#101828]"
-                aria-label="Cerrar modal de nuevo inversor"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAgregarInversor} className="space-y-4 p-5">
-              {invError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                  {invError}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Nombre / Razon Social
-                  </label>
-                  <input
-                    type="text"
-                    value={invNombre}
-                    onChange={(e) => setInvNombre(e.target.value)}
-                    placeholder="Ej. Inversiones del Sur S.A."
-                    required
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    CUIT / DNI
-                  </label>
-                  <input
-                    type="text"
-                    value={invCuit}
-                    onChange={(e) => setInvCuit(e.target.value)}
-                    placeholder="Ej. 30-71589234-9"
-                    required
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Unidad del Desarrollo
-                  </label>
-                  <select
-                    value={invDeptoSelect}
-                    onChange={(e) => {
-                      const depto = e.target.value;
-                      setInvDeptoSelect(depto);
-                      if (depto) {
-                        setInvUnidad(`Depto 50% ${depto}`);
-                      }
-                    }}
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  >
-                    {desarrolloActual.deptos.map((depto) => (
-                      <option key={depto} value={depto}>
-                        Depto {depto}
-                      </option>
-                    ))}
-                    <option value="">Personalizada</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Unidad / Participacion
-                  </label>
-                  <input
-                    type="text"
-                    value={invUnidad}
-                    onChange={(e) => setInvUnidad(e.target.value)}
-                    placeholder="Ej. Depto 50% 1A"
-                    required
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    % Participacion en el Pool
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    max="100"
-                    value={invPorcentaje}
-                    onChange={(e) => setInvPorcentaje(e.target.value)}
-                    placeholder="Ej. 4.5"
-                    required
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Banco
-                  </label>
-                  <input
-                    type="text"
-                    value={invBanco}
-                    onChange={(e) => setInvBanco(e.target.value)}
-                    placeholder="Ej. Banco Galicia"
-                    required
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                  CBU / CVU
-                </label>
-                <input
-                  type="text"
-                  value={invCbu}
-                  onChange={(e) => setInvCbu(e.target.value)}
-                  placeholder="Ej. 0070099320000012345678"
-                  required
-                  className="w-full rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-3 py-2 font-mono text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-2 focus:ring-[#465fff]/15"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-[#e4e7ec] pt-4">
-                <ActionButton
-                  variant="outline"
-                  size="md"
-                  onClick={() => setNuevoInversorOpen(false)}
-                >
-                  Cancelar
-                </ActionButton>
-                <ActionButton type="submit" variant="primary" size="md">
-                  Guardar Inversor
-                </ActionButton>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      <PendingChangesPopup
+        visible={isAddingInline || editingInversorId !== null}
+        discardLabel="Cancelar"
+        saveLabel={editingInversorId ? "Guardar cambios" : "Guardar inversor"}
+        ariaLabel={editingInversorId ? "Editar ficha de inversor" : "Nuevo inversor"}
+        onDiscard={cancelInlineForm}
+        onSave={handleSaveInlineInversor}
+      />
 
       {/* Modal: Ver Comprobante */}
       <ComprobanteModal

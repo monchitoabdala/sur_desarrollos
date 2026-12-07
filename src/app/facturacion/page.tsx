@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Building2, Check, CheckCircle2, ChevronDown, Filter, Plus } from "lucide-react";
+import { Building2, Check, CheckCircle2, ChevronDown, Plus } from "lucide-react";
 import { useSurData } from "@/context/SurDataContext";
 import { EstadoReserva, ReservaFactura } from "@/data/sur-mock";
 import {
@@ -11,6 +11,7 @@ import {
   FilterBar,
   FilterBarSelectConfig,
   FilterBarTab,
+  FloatingToast,
   RowActionItem,
   RowActionsMenu,
   ToolbarActionItem,
@@ -498,14 +499,6 @@ export default function FacturacionPage() {
 
   const toolbarActions: ToolbarActionItem[] = [
     {
-      label: "Filtrar pendientes",
-      icon: <Filter className="h-3.5 w-3.5" />,
-      onClick: () => {
-        setActiveTab("Pendiente");
-        setPage(1);
-      },
-    },
-    {
       label: "Carga Administradora (Neuquen)",
       icon: <Plus className="h-3.5 w-3.5" />,
       variant: "primary",
@@ -633,12 +626,7 @@ export default function FacturacionPage() {
 
   return (
     <div className="space-y-6">
-      {toastMsg && (
-        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
 
       {/* FilterBar + DataTable */}
       <div className="space-y-3">
