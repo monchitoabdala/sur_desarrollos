@@ -52,6 +52,7 @@ export interface ResumenPoolMes {
   totalDeduccionesPorcentaje: number;
   gastosExtraordinarios: number;
   totalDeducciones: number;
+  netoFacturado: number;
   totalDistribuible: number;
 }
 
@@ -105,6 +106,7 @@ export interface NuevoInversorInput {
 
 export interface GuardarResumenInlineInput {
   mes: MesPool;
+  facturadoTotal?: number;
   cobradoNeto: number;
   comercializadoraMantenimiento: number;
   fiduciario: number;
@@ -275,6 +277,7 @@ function computeResumenMes(
   gastosExtra: GastoExtraordinario[],
   deducciones: ConfiguracionDeducciones,
   overrides?: {
+    facturadoTotal?: number;
     cobradoNeto?: number;
     gastosExtraordinarios?: number;
     deducciones?: ConfiguracionDeducciones;
@@ -287,18 +290,24 @@ function computeResumenMes(
   const cobradas = reservasDelMes.filter((r) => r.estado === "Cobrado");
   const pendientes = reservasDelMes.filter((r) => r.estado === "Pendiente");
 
-  const facturadoTotal = reservasDelMes.reduce(
+  const naturalFacturado = reservasDelMes.reduce(
     (acc, r) => acc + r.montoNetoArs,
     0,
   );
+  const facturadoTotal =
+    overrides?.facturadoTotal !== undefined
+      ? Math.max(0, Math.round(overrides.facturadoTotal))
+      : naturalFacturado;
   const cobradoNeto =
     overrides?.cobradoNeto !== undefined
       ? Math.max(0, Math.round(overrides.cobradoNeto))
       : cobradas.reduce((acc, r) => acc + r.montoNetoArs, 0);
-  const pendienteCobrar = pendientes.reduce(
-    (acc, r) => acc + r.montoNetoArs,
-    0,
-  );
+  const hasIngresoOverride =
+    overrides?.facturadoTotal !== undefined ||
+    overrides?.cobradoNeto !== undefined;
+  const pendienteCobrar = hasIngresoOverride
+    ? Math.max(0, facturadoTotal - cobradoNeto)
+    : pendientes.reduce((acc, r) => acc + r.montoNetoArs, 0);
 
   // Las 3 alicuotas del pool viven en gastosExtra y se excluyen de gastosExtraordinarios para evitar doble conteo
   const alicuotaComercializadora = gastosDelMes.find(
@@ -350,6 +359,7 @@ function computeResumenMes(
           .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
 
   const totalDeducciones = totalDeduccionesPorcentaje + gastosExtraordinarios;
+  const netoFacturado = facturadoTotal - totalDeducciones;
   const totalDistribuible = cobradoNeto - totalDeducciones;
 
   return {
@@ -367,6 +377,7 @@ function computeResumenMes(
     totalDeduccionesPorcentaje,
     gastosExtraordinarios,
     totalDeducciones,
+    netoFacturado,
     totalDistribuible,
   };
 }
@@ -421,6 +432,9 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     "rdls-1": INITIAL_PAGOS_INVERSORES,
     "torre-2-rdls": INITIAL_PAGOS_INVERSORES_TORRE_2,
   });
+  const [facturadoOverrideByKey, setFacturadoOverrideByKey] = useState<
+    Record<string, number>
+  >({});
   const [cobradoOverrideByKey, setCobradoOverrideByKey] = useState<
     Record<string, number>
   >({});
@@ -547,6 +561,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       gastosExtra,
       getDeduccionesMes(mes),
       {
+        facturadoTotal: facturadoOverrideByKey[overrideKey],
         cobradoNeto: cobradoOverrideByKey[overrideKey],
         gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
         deducciones: deduccionesOverrideByKey[overrideKey],
@@ -562,6 +577,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       gastosExtra,
       globalDeducciones,
       {
+        facturadoTotal: facturadoOverrideByKey[overrideKey],
         cobradoNeto: cobradoOverrideByKey[overrideKey],
         gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
         deducciones: deduccionesOverrideByKey[overrideKey],
@@ -573,6 +589,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     reservas,
     gastosExtra,
     globalDeducciones,
+    facturadoOverrideByKey,
     cobradoOverrideByKey,
     gastosExtraOverrideByKey,
     deduccionesOverrideByKey,
@@ -588,6 +605,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           gastosExtra,
           globalDeducciones,
           {
+            facturadoTotal: facturadoOverrideByKey[overrideKey],
             cobradoNeto: cobradoOverrideByKey[overrideKey],
             gastosExtraordinarios: gastosExtraOverrideByKey[overrideKey],
             deducciones: deduccionesOverrideByKey[overrideKey],
@@ -599,6 +617,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       reservas,
       gastosExtra,
       globalDeducciones,
+      facturadoOverrideByKey,
       cobradoOverrideByKey,
       gastosExtraOverrideByKey,
       deduccionesOverrideByKey,
@@ -710,6 +729,9 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     };
 
     setAllReservas((prev) => [nueva, ...prev]);
+    clearOverrideForKeys(setFacturadoOverrideByKey, [
+      `${selectedDesarrollo}:${input.mes}`,
+    ]);
     clearOverrideForKeys(setCobradoOverrideByKey, [
       `${selectedDesarrollo}:${input.mes}`,
     ]);
@@ -1145,6 +1167,23 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         ),
       },
     }));
+
+    if (input.facturadoTotal !== undefined) {
+      const nextFacturado = Math.max(0, Math.round(input.facturadoTotal));
+      const naturalFacturado = reservas
+        .filter((r) => r.mes === input.mes)
+        .reduce((acc, r) => acc + r.montoNetoArs, 0);
+
+      setFacturadoOverrideByKey((prev) => {
+        if (nextFacturado === naturalFacturado) {
+          if (!(overrideKey in prev)) return prev;
+          const next = { ...prev };
+          delete next[overrideKey];
+          return next;
+        }
+        return { ...prev, [overrideKey]: nextFacturado };
+      });
+    }
 
     const nextCobrado = Math.max(0, Math.round(input.cobradoNeto));
     const naturalCobrado = reservas

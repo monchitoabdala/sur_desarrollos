@@ -193,6 +193,7 @@ export default function PortalInversorPage() {
     {
       key: "periodo",
       header: "Periodo",
+      sortValue: (row) => row.mes,
       render: (row) => (
         <div>
           <p className="font-medium text-[#101828]">{row.label}</p>
@@ -205,7 +206,8 @@ export default function PortalInversorPage() {
     {
       key: "cobradoPool",
       header: "Ingresos Pool",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.resumen.cobradoNeto,
       render: (row) => (
         <span className="text-[#344054]">
           {formatArs(row.resumen.cobradoNeto)}
@@ -215,7 +217,8 @@ export default function PortalInversorPage() {
     {
       key: "distribuiblePool",
       header: "Distribuible Pool",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.resumen.totalDistribuible,
       render: (row) => (
         <span className="text-[#344054]">
           {formatArs(row.resumen.totalDistribuible)}
@@ -225,7 +228,8 @@ export default function PortalInversorPage() {
     {
       key: "porcentaje",
       header: "% Participacion",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.porcentaje,
       render: (row) => (
         <span className="font-medium text-[#101828]">{row.porcentaje}%</span>
       ),
@@ -233,7 +237,8 @@ export default function PortalInversorPage() {
     {
       key: "montoNeto",
       header: "Mi Renta Neta (ARS)",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.montoNeto,
       render: (row) => (
         <span className="font-heading font-medium text-[#101828]">
           {formatArs(row.montoNeto)}
@@ -243,6 +248,7 @@ export default function PortalInversorPage() {
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.pago.estadoPago,
       render: (row) => (
         <div className="space-y-0.5">
           <StatusBadge
@@ -263,6 +269,8 @@ export default function PortalInversorPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => (
         <RowActionsMenu
           ariaLabel={`Acciones para liquidacion ${row.label}`}
@@ -681,7 +689,7 @@ export default function PortalInversorPage() {
                   >
                     <div>
                       <p className="font-medium text-[#101828]">
-                        {f.empresa} · Depto {f.depto}
+                        {f.empresa} · {f.depto}
                       </p>
                       <p className="mt-0.5 text-[#667085]">
                         {f.facturaNro} · {f.noches} noches ({f.codigo})
@@ -718,6 +726,8 @@ export default function PortalInversorPage() {
           columns={columns}
           data={liquidacionesMensuales}
           rowKey={(row) => row.mes}
+          storageKey="portal_liquidaciones"
+          selectable={true}
         />
       </div>
 

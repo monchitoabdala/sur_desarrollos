@@ -308,7 +308,7 @@ function ImporteBreakdownTooltip({ row }: { row: ReservaFactura }) {
       ref={triggerRef}
       onMouseEnter={openNow}
       onMouseLeave={closeDelayed}
-      className="inline-flex flex-col items-end text-right"
+      className="inline-flex flex-col items-start text-left"
     >
       <p className="font-heading border-b border-dashed border-[#d0d5dd] font-medium text-[#101828]">
         {formatArs(row.montoNetoArs)}
@@ -415,7 +415,7 @@ export default function FacturacionPage() {
 
   const deptoOptions = useMemo(() => {
     const unique = Array.from(new Set(reservasMes.map((r) => r.depto))).sort();
-    return unique.map((d) => ({ value: d, label: `Depto ${d}` }));
+    return unique.map((d) => ({ value: d, label: d }));
   }, [reservasMes]);
 
   const filters: FilterBarSelectConfig[] = [
@@ -432,14 +432,14 @@ export default function FacturacionPage() {
     },
     {
       key: "depto",
-      label: "Departamento",
+      label: "Unidad",
       value: deptoFilter,
       onChange: (val) => {
         setDeptoFilter(val);
         setPage(1);
       },
       options: deptoOptions,
-      allLabel: "Todos los deptos",
+      allLabel: "Todas las unidades",
     },
   ];
 
@@ -510,6 +510,7 @@ export default function FacturacionPage() {
     {
       key: "reserva",
       header: "Reserva / Factura",
+      sortValue: (row) => row.codigo,
       render: (row) => (
         <div>
           <div className="flex items-center gap-2">
@@ -525,6 +526,7 @@ export default function FacturacionPage() {
     {
       key: "empresa",
       header: "Operadora / Huesped",
+      sortValue: (row) => row.empresa,
       render: (row) => (
         <div>
           <p className="font-medium text-[#101828]">{row.empresa}</p>
@@ -534,11 +536,12 @@ export default function FacturacionPage() {
     },
     {
       key: "depto",
-      header: "Depto / Estadia",
+      header: "Unidad / Estadia",
+      sortValue: (row) => row.depto,
       render: (row) => (
         <div>
-          <span className="inline-flex items-center rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 text-xs font-medium text-[#344054]">
-            Depto {row.depto}
+          <span className="inline-flex items-center whitespace-nowrap rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 text-xs font-medium text-[#344054]">
+            {row.depto}
           </span>
           <p className="mt-1 text-xs text-[#667085]">{row.noches} noches</p>
         </div>
@@ -547,6 +550,7 @@ export default function FacturacionPage() {
     {
       key: "moneda",
       header: "Moneda / TC",
+      sortValue: (row) => row.moneda,
       render: (row) =>
         row.moneda === "USD" ? (
           <div>
@@ -569,12 +573,14 @@ export default function FacturacionPage() {
     {
       key: "importe",
       header: "Importe Neto",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.montoNetoArs,
       render: (row) => <ImporteBreakdownTooltip row={row} />,
     },
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.estado,
       render: (row) => (
         <div>
           <EstadoQuickEditPill
@@ -593,6 +599,8 @@ export default function FacturacionPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => {
         const items: RowActionItem[] = [
           ...(row.estado === "Pendiente"
@@ -653,6 +661,8 @@ export default function FacturacionPage() {
           columns={columns}
           data={paginatedReservas}
           rowKey={(row) => row.id}
+          storageKey="facturacion_reservas"
+          selectable={true}
           page={safePage}
           pageSize={PAGE_SIZE}
           totalItems={filteredReservas.length}

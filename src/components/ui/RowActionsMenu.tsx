@@ -1,6 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useId, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { MoreVertical } from "lucide-react";
@@ -47,7 +54,13 @@ const ICON_VARIANT_CLASSES: Record<RowActionVariant, string> = {
 
 const MENU_MIN_WIDTH = 184;
 const MENU_GAP = 6;
+const VIEWPORT_MARGIN = 12;
 const HOVER_CLOSE_DELAY_MS = 120;
+
+function getCssZoom(): number {
+  if (typeof window === "undefined") return 1;
+  return parseFloat(window.getComputedStyle(document.documentElement).zoom || "1") || 1;
+}
 
 export function RowActionsMenu({
   items,
@@ -78,20 +91,53 @@ export function RowActionsMenu({
     const trigger = triggerRef.current;
     if (!trigger || typeof window === "undefined") return;
 
+    const zoom = getCssZoom();
     const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const triggerRight = rect.right / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = VIEWPORT_MARGIN / zoom;
+
+    const menuWidth = menuRef.current?.offsetWidth ?? MENU_MIN_WIDTH;
     const estimatedHeight = Math.max(48, items.length * 36 + 14);
-    const spaceBelow = window.innerHeight - rect.bottom;
+    const menuHeight = menuRef.current?.offsetHeight ?? estimatedHeight;
+
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const spaceAbove = triggerTop - margin;
     const openUpward =
-      spaceBelow < estimatedHeight + MENU_GAP && rect.top > estimatedHeight;
+      spaceBelow < menuHeight + MENU_GAP && spaceAbove > spaceBelow;
 
-    const top = openUpward ? rect.top - MENU_GAP : rect.bottom + MENU_GAP;
-    const rawLeft =
-      align === "right" ? rect.right - MENU_MIN_WIDTH : rect.left;
-    const maxLeft = Math.max(8, window.innerWidth - MENU_MIN_WIDTH - 8);
-    const left = Math.min(Math.max(8, rawLeft), maxLeft);
+    const rawTop = openUpward
+      ? triggerTop - MENU_GAP
+      : triggerBottom + MENU_GAP;
+    const top = openUpward
+      ? Math.min(viewportHeight - margin, Math.max(margin + menuHeight, rawTop))
+      : Math.max(margin, Math.min(viewportHeight - margin - menuHeight, rawTop));
 
-    setPosition({ top, left, openUpward });
+    const rawLeft = align === "right" ? triggerRight - menuWidth : triggerLeft;
+    const maxLeft = Math.max(margin, viewportWidth - menuWidth - margin);
+    const left = Math.min(Math.max(margin, rawLeft), maxLeft);
+
+    setPosition((prev) => {
+      if (
+        prev.top === top &&
+        prev.left === left &&
+        prev.openUpward === openUpward
+      ) {
+        return prev;
+      }
+      return { top, left, openUpward };
+    });
   }, [align, items.length]);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    if (!menuRef.current) return;
+    updatePosition();
+  }, [open, updatePosition]);
 
   const openNow = useCallback(() => {
     clearCloseTimer();
@@ -207,7 +253,7 @@ export function RowActionsMenu({
           <div
             ref={menuRef}
             role="menu"
-            onMouseEnter={openNow}
+            onMouseEnter={clearCloseTimer}
             onMouseLeave={closeDelayed}
             onClick={(e) => e.stopPropagation()}
             style={{

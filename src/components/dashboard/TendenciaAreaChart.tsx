@@ -3,32 +3,20 @@
 import React from "react";
 import {
   Calendar,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Download,
-  Mail,
   Maximize2,
   Minimize2,
-  Plus,
-  X,
-  Zap,
 } from "lucide-react";
 import { ResumenPoolMes, useSurData } from "@/context/SurDataContext";
 import { MESES_POOL, MesPool } from "@/data/sur-mock";
-import { ActionButton, FloatingToast, ToolbarActionsButton } from "@/components/ui";
-import {
-  AutomatizacionesModal,
-  DEFAULT_AUTOMATIZACIONES_CONFIG,
-  type AutomatizacionesConfig,
-} from "./AutomatizacionesModal";
 
 type Rango = "3m" | "6m" | "12m" | "all" | "custom" | `year-${string}`;
 
 const DEFAULT_W = 1000;
 const H = 310;
-const PAD = { top: 22, right: 20, bottom: 24, left: 46 };
+const PAD = { top: 22, right: 20, bottom: 24, left: 16 };
 const C1 = "#465fff";
 const C3 = "#667085";
 const C_NETO_POS = "#12b76a";
@@ -64,15 +52,16 @@ function linearPath(pts: { x: number; y: number }[]): string {
   return pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x},${p.y}`).join(" ");
 }
 
-export function TendenciaAreaChart() {
+export function TendenciaAreaChart({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const {
     resumenHistorico,
     resumenMes,
-    inversoresLiquidacion,
     selectedMes,
     setSelectedMes,
-    desarrolloActual,
-    marcarMailEnviadoMes,
   } = useSurData();
   const availableYears = React.useMemo(
     () =>
@@ -310,60 +299,6 @@ export function TendenciaAreaChart() {
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [isFullscreen, closeFullscreen]);
-
-  const [mailModalOpen, setMailModalOpen] = React.useState(false);
-  const [mailSimulado, setMailSimulado] = React.useState(false);
-  const [autoModalOpen, setAutoModalOpen] = React.useState(false);
-  const [autoConfig, setAutoConfig] = React.useState<AutomatizacionesConfig>(
-    DEFAULT_AUTOMATIZACIONES_CONFIG,
-  );
-  const [toastMsg, setToastMsg] = React.useState<string | null>(null);
-  const toastTimerRef = React.useRef<number | null>(null);
-
-  React.useEffect(() => {
-    return () => {
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-    };
-  }, []);
-
-  const showToast = React.useCallback((message: string) => {
-    setToastMsg(message);
-    if (toastTimerRef.current !== null) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMsg(null);
-      toastTimerRef.current = null;
-    }, 3200);
-  }, []);
-
-  const handleExportCsv = () => {
-    const totalDeducciones =
-      resumenMes.deduccionComercializadora +
-      resumenMes.deduccionFiduciario +
-      resumenMes.deduccionServiciosSeguros +
-      resumenMes.gastosExtraordinarios;
-    const rows = [
-      ["Periodo", "Desarrollo", "Concepto", "Importe ARS"],
-      [resumenMes.label, desarrolloActual.nombre, "Ingresos cobrados", String(resumenMes.cobradoNeto)],
-      [resumenMes.label, desarrolloActual.nombre, "Comercializadora y Mant.", String(-resumenMes.deduccionComercializadora)],
-      [resumenMes.label, desarrolloActual.nombre, "Fiduciario", String(-resumenMes.deduccionFiduciario)],
-      [resumenMes.label, desarrolloActual.nombre, "Servicios y Seguros", String(-resumenMes.deduccionServiciosSeguros)],
-      [resumenMes.label, desarrolloActual.nombre, "Gastos fijos y extraordinarios", String(-resumenMes.gastosExtraordinarios)],
-      [resumenMes.label, desarrolloActual.nombre, "Total deducciones", String(-totalDeducciones)],
-      [resumenMes.label, desarrolloActual.nombre, "Neto distribuible", String(resumenMes.totalDistribuible)],
-    ];
-    const csv = rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `resumen-${resumenMes.mes}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
 
   const {
     data,
@@ -711,6 +646,7 @@ export function TendenciaAreaChart() {
     <>
       <div
         ref={placeholderRef}
+        className={embedded ? "h-full" : undefined}
         style={placeholderHeight !== null ? { height: placeholderHeight } : undefined}
       >
         {isFullscreen && (
@@ -729,7 +665,9 @@ export function TendenciaAreaChart() {
           style={fsStyle ?? undefined}
           className={
             fsPhase === "idle"
-              ? "w-full rounded-xl border border-[#e4e7ec] bg-white p-5"
+              ? embedded
+                ? "h-full w-full bg-white p-5"
+                : "w-full rounded-xl border border-[#e4e7ec] bg-white p-5"
               : fsPhase === "open"
                 ? "fixed inset-0 z-50 flex flex-col bg-white p-0"
                 : "fixed z-50 flex flex-col overflow-hidden border border-[#e4e7ec] bg-white p-0 transition-[top,left,width,height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -966,38 +904,6 @@ export function TendenciaAreaChart() {
               );
             })()}
 
-            <ToolbarActionsButton
-              label="Acciones"
-              items={[
-                {
-                  label: "Cargar liquidacion",
-                  icon: <Plus className="h-4 w-4" />,
-                  href: "/liquidacion/nueva",
-                  variant: "primary",
-                },
-                {
-                  label: "Enviar liquidacion por mail",
-                  icon: <Mail className="h-4 w-4" />,
-                  separated: true,
-                  onClick: () => {
-                    setMailSimulado(false);
-                    setMailModalOpen(true);
-                  },
-                },
-                {
-                  label: "Automatizaciones",
-                  icon: <Zap className="h-4 w-4" />,
-                  onClick: () => setAutoModalOpen(true),
-                },
-                {
-                  label: "Exportar resumen (CSV)",
-                  icon: <Download className="h-4 w-4" />,
-                  separated: true,
-                  onClick: handleExportCsv,
-                },
-              ]}
-            />
-
             <button
               type="button"
               onClick={() => (isFullscreenChrome ? closeFullscreen() : openFullscreen())}
@@ -1044,15 +950,6 @@ export function TendenciaAreaChart() {
                   strokeWidth={1}
                   strokeDasharray="4 4"
                 />
-                <text
-                  x={PAD.left - 8}
-                  y={g.y + 4}
-                  textAnchor="end"
-                  fontSize={11}
-                  fill="#98a2b3"
-                >
-                  {g.label}
-                </text>
               </g>
             ))}
 
@@ -1452,7 +1349,7 @@ export function TendenciaAreaChart() {
           className={
             isFullscreen
               ? "flex flex-wrap items-center justify-center gap-5 border-t border-[#f2f4f7] py-2.5 text-xs text-[#667085]"
-              : "mt-2 flex flex-wrap items-center justify-center gap-5 text-xs text-[#667085]"
+              : "mt-5 flex flex-wrap items-center justify-center gap-5 pt-1 text-xs text-[#667085]"
           }
         >
           <button
@@ -1503,120 +1400,6 @@ export function TendenciaAreaChart() {
         </div>
         </section>
       </div>
-
-      {mailModalOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/50 p-4"
-          onClick={() => setMailModalOpen(false)}
-        >
-          <div
-            className="w-full max-w-lg rounded-xl border border-[#e4e7ec] bg-white shadow-theme-lg"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between border-b border-[#e4e7ec] px-5 py-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="font-heading text-base font-medium text-[#101828]">
-                    Enviar liquidacion por mail
-                  </h2>
-                  <span className="rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 text-[11px] font-medium text-[#667085]">
-                    Modo demo
-                  </span>
-                </div>
-                <p className="text-xs text-[#667085]">
-                  Vista previa de envio a inversores de {desarrolloActual.nombreCorto}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMailModalOpen(false)}
-                className="rounded-lg p-1.5 text-[#667085] hover:bg-gray-100 hover:text-[#101828]"
-                aria-label="Cerrar modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-4 p-5">
-              <div className="space-y-2.5 rounded-xl border border-[#e4e7ec] bg-[#f9fafb]/60 p-4 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#667085]">Destinatarios</span>
-                  <span className="font-medium text-[#101828]">
-                    {inversoresLiquidacion.length} inversores del pool ({desarrolloActual.nombreCorto})
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[#667085]">Asunto</span>
-                  <span className="font-medium text-[#101828]">
-                    Liquidacion Pool {resumenMes.label} ({desarrolloActual.nombreCorto})
-                  </span>
-                </div>
-                <div className="border-t border-[#e4e7ec] pt-2.5">
-                  <p className="mb-1.5 font-medium text-[#344054]">
-                    Resumen incluido en el correo:
-                  </p>
-                  <div className="flex items-center justify-between text-[#667085]">
-                    <span>Ingresos cobrados</span>
-                    <span className="font-medium tabular-nums text-[#101828]">
-                      {formatArs(resumenMes.cobradoNeto)}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[#667085]">
-                    <span>Neto distribuible</span>
-                    <span className="font-semibold tabular-nums text-[#465fff]">
-                      {formatArs(resumenMes.totalDistribuible)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {mailSimulado && (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-medium text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span>
-                    Simulacion completada: se preparo el envio demo para{" "}
-                    {inversoresLiquidacion.length} inversores (sin envio real).
-                  </span>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 border-t border-[#e4e7ec] pt-4">
-                <ActionButton
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setMailModalOpen(false)}
-                >
-                  Cerrar
-                </ActionButton>
-                <ActionButton
-                  variant="primary"
-                  size="sm"
-                  onClick={() => {
-                    marcarMailEnviadoMes(resumenMes.mes);
-                    setMailSimulado(true);
-                  }}
-                >
-                  Simular envio
-                </ActionButton>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <AutomatizacionesModal
-        open={autoModalOpen}
-        desarrolloNombre={desarrolloActual.nombreCorto}
-        config={autoConfig}
-        onClose={() => setAutoModalOpen(false)}
-        onSave={(nextConfig) => {
-          setAutoConfig(nextConfig);
-          setAutoModalOpen(false);
-          showToast("Automatizaciones del pool actualizadas.");
-        }}
-      />
-
-      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
     </>
   );
 }

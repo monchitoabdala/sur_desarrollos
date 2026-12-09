@@ -72,7 +72,7 @@ export function NuevaReservaModal({
     setHuesped("");
     onClose();
     onSuccess?.(
-      `Reserva ${creada.codigo} (${creada.empresa} · Depto ${creada.depto}) cargada al pool.`,
+      `Reserva ${creada.codigo} (${creada.empresa} · ${creada.depto}) cargada al pool.`,
     );
   };
 
@@ -119,7 +119,7 @@ export function NuevaReservaModal({
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                Departamento
+                Unidad
               </label>
               <select
                 value={depto}
@@ -128,7 +128,7 @@ export function NuevaReservaModal({
               >
                 {DEPTOS_RDLS.map((d) => (
                   <option key={d} value={d}>
-                    Depto {d}
+                    {d}
                   </option>
                 ))}
               </select>

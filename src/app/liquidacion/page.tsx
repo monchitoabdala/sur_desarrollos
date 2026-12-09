@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -80,6 +81,15 @@ interface FloatingPosition {
 
 const POPOVER_GAP = 6;
 const HOVER_CLOSE_DELAY_MS = 120;
+
+function getCssZoom(): number {
+  if (typeof window === "undefined") return 1;
+  return (
+    parseFloat(
+      window.getComputedStyle(document.documentElement).zoom || "1",
+    ) || 1
+  );
+}
 
 interface EstadoQuickEditCellProps {
   row: InversorLiquidacion;
@@ -251,20 +261,17 @@ function EstadoQuickEditCell({
 interface UnidadHoverCellProps {
   row: InversorLiquidacion;
   investorEntries: InversorLiquidacion[];
-  desarrolloNombre: string;
   knownUnitCodes: Set<string>;
 }
 
 function UnidadHoverCell({
   row,
   investorEntries,
-  desarrolloNombre,
   knownUnitCodes,
 }: UnidadHoverCellProps) {
   const instanceId = useId();
-  const triggerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<FloatingPosition>({
     top: 0,
@@ -272,63 +279,97 @@ function UnidadHoverCell({
     openUpward: false,
   });
 
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  }, []);
-
-  const closeImmediate = useCallback(() => {
-    clearCloseTimer();
-    setOpen(false);
-  }, [clearCloseTimer]);
-
-  useHoverCloseOnOtherOpen(instanceId, closeImmediate);
-
-  useEffect(() => {
-    return () => clearCloseTimer();
-  }, [clearCloseTimer]);
+  const close = useCallback(() => setOpen(false), []);
+  useHoverCloseOnOtherOpen(instanceId, close);
 
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger || typeof window === "undefined") return;
+
+    const zoom = getCssZoom();
     const rect = trigger.getBoundingClientRect();
-    const tooltipWidth = 280;
-    const estimatedHeight = 88 + investorEntries.length * 32;
-    const spaceBelow = window.innerHeight - rect.bottom;
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = 8 / zoom;
+
+    const tooltipWidth = tooltipRef.current?.offsetWidth ?? 264;
+    const estimatedHeight = 84 + investorEntries.length * 40;
+    const tooltipHeight = tooltipRef.current?.offsetHeight ?? estimatedHeight;
+
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const spaceAbove = triggerTop - margin;
     const openUpward =
-      spaceBelow < estimatedHeight + POPOVER_GAP && rect.top > estimatedHeight;
-    const top = openUpward ? rect.top - POPOVER_GAP : rect.bottom + POPOVER_GAP;
-    const maxLeft = Math.max(8, window.innerWidth - tooltipWidth - 8);
-    const left = Math.min(Math.max(8, rect.left), maxLeft);
-    setPosition({ top, left, openUpward });
+      spaceBelow < tooltipHeight + POPOVER_GAP && spaceAbove > spaceBelow;
+
+    const rawTop = openUpward
+      ? triggerTop - POPOVER_GAP
+      : triggerBottom + POPOVER_GAP;
+    const top = openUpward
+      ? Math.min(viewportHeight - margin, Math.max(margin + tooltipHeight, rawTop))
+      : Math.max(margin, Math.min(viewportHeight - margin - tooltipHeight, rawTop));
+
+    const maxLeft = Math.max(margin, viewportWidth - tooltipWidth - margin);
+    const left = Math.min(Math.max(margin, triggerLeft), maxLeft);
+
+    setPosition((prev) => {
+      if (
+        prev.top === top &&
+        prev.left === left &&
+        prev.openUpward === openUpward
+      ) {
+        return prev;
+      }
+      return { top, left, openUpward };
+    });
   }, [investorEntries.length]);
 
-  const openNow = useCallback(() => {
-    clearCloseTimer();
-    notifyHoverOpen(instanceId);
+  useLayoutEffect(() => {
+    if (!open) return;
     updatePosition();
-    setOpen(true);
-  }, [clearCloseTimer, instanceId, updatePosition]);
-
-  const closeDelayed = useCallback(() => {
-    clearCloseTimer();
-    closeTimerRef.current = setTimeout(() => {
-      setOpen(false);
-    }, HOVER_CLOSE_DELAY_MS);
-  }, [clearCloseTimer]);
+  }, [open, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        tooltipRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
     const handleReposition = () => updatePosition();
+
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
     window.addEventListener("scroll", handleReposition, true);
     window.addEventListener("resize", handleReposition);
     return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("scroll", handleReposition, true);
       window.removeEventListener("resize", handleReposition);
     };
   }, [open, updatePosition]);
+
+  const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    notifyHoverOpen(instanceId);
+    updatePosition();
+    setOpen(true);
+  };
 
   const extraCount = Math.max(0, investorEntries.length - 1);
   const totalPorcentaje = investorEntries.reduce(
@@ -337,50 +378,55 @@ function UnidadHoverCell({
   );
 
   return (
-    <div
-      ref={triggerRef}
-      onMouseEnter={openNow}
-      onMouseLeave={closeDelayed}
-      className="inline-block"
-    >
-      <span className="inline-flex cursor-default items-center gap-1.5 rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#344054] transition-colors hover:border-[#d0d5dd] hover:bg-white">
+    <div className="inline-block">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={handleToggle}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+          open
+            ? "border-[#c7d7fe] bg-[#ecf3ff] text-[#344054]"
+            : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#d0d5dd] hover:bg-white"
+        }`}
+      >
         <span>{row.unidad}</span>
         {extraCount > 0 && (
           <span className="rounded-full bg-[#f2f4f7] px-1.5 py-0.5 text-[10px] font-medium text-[#475467]">
             +{extraCount} mas
           </span>
         )}
-      </span>
+      </button>
 
       {open &&
         typeof document !== "undefined" &&
         createPortal(
           <div
             ref={tooltipRef}
-            onMouseEnter={clearCloseTimer}
-            onMouseLeave={closeDelayed}
+            role="dialog"
+            aria-label={`Unidades de ${row.nombre}`}
             style={{
               position: "fixed",
               top: position.top,
               left: position.left,
               transform: position.openUpward ? "translateY(-100%)" : undefined,
               zIndex: 60,
-              width: 280,
+              width: 264,
             }}
-            className="rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
+            className="rounded-xl border border-[#e4e7ec] bg-white px-3.5 py-3 shadow-theme-lg"
           >
-            <div className="mb-2 flex items-center justify-between border-b border-[#e4e7ec] pb-2">
-              <p className="text-xs font-medium text-[#101828] truncate">
+            <div className="flex items-center justify-between gap-2 border-b border-[#e4e7ec] pb-2">
+              <p className="truncate text-xs font-medium text-[#101828]">
                 {row.nombre}
               </p>
               <span className="shrink-0 text-[11px] text-[#667085]">
                 {investorEntries.length}{" "}
-                {investorEntries.length === 1 ? "unidad" : "unidades"} ·{" "}
-                {desarrolloNombre}
+                {investorEntries.length === 1 ? "unidad" : "unidades"}
               </span>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="divide-y divide-[#f2f4f7]">
               {investorEntries.map((entry) => {
                 const codes = extractUnidadCodes(entry.unidad, knownUnitCodes);
                 const fraction = extractFractionPercent(entry.unidad);
@@ -389,42 +435,47 @@ function UnidadHoverCell({
                 return (
                   <div
                     key={entry.id}
-                    className={`flex items-center justify-between rounded-lg px-2 py-1.5 text-xs ${
-                      isCurrent
-                        ? "bg-[#ecf3ff]/70 text-[#101828]"
-                        : "bg-[#f9fafb] text-[#344054]"
-                    }`}
+                    className="flex items-center justify-between gap-3 py-2 text-xs"
                   >
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {codes.length > 0 ? (
-                        codes.map((code) => (
-                          <Link
-                            key={code}
-                            href={`/unidades/${code}`}
-                            className="inline-flex items-center gap-0.5 font-medium text-[#465fff] hover:underline"
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {isCurrent && investorEntries.length > 1 && (
+                          <span
+                            title="Unidad actual"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#465fff]"
+                          />
+                        )}
+                        {codes.length > 0 ? (
+                          codes.map((code) => (
+                            <Link
+                              key={code}
+                              href={`/unidades/${code}`}
+                              onClick={() => setOpen(false)}
+                              className={`inline-flex items-center gap-0.5 font-medium hover:underline ${
+                                isCurrent ? "text-[#465fff]" : "text-[#101828]"
+                              }`}
+                            >
+                              {code}
+                              <ExternalLink className="h-2.5 w-2.5 text-[#98a2b3]" />
+                            </Link>
+                          ))
+                        ) : (
+                          <span
+                            className={`font-medium ${
+                              isCurrent ? "text-[#465fff]" : "text-[#101828]"
+                            }`}
                           >
-                            {code}
-                            <ExternalLink className="h-2.5 w-2.5" />
-                          </Link>
-                        ))
-                      ) : (
-                        <span className="font-medium text-[#101828]">
-                          {entry.unidad}
-                        </span>
-                      )}
-                      {codes.length > 0 && fraction !== null && (
-                        <span className="text-[#667085]">
-                          ({formatPct(fraction)}% = {formatPct(entry.porcentaje)}
-                          %)
-                        </span>
-                      )}
-                      {codes.length > 0 && fraction === null && (
-                        <span className="text-[#667085]">
-                          ({formatPct(entry.porcentaje)}%)
-                        </span>
+                            {entry.unidad}
+                          </span>
+                        )}
+                      </div>
+                      {fraction !== null && (
+                        <p className="mt-0.5 text-[11px] text-[#667085]">
+                          {formatPct(fraction)}% de la unidad
+                        </p>
                       )}
                     </div>
-                    <span className="shrink-0 font-medium text-[#101828]">
+                    <span className="shrink-0 tabular-nums font-medium text-[#101828]">
                       {formatPct(entry.porcentaje)}%
                     </span>
                   </div>
@@ -433,9 +484,9 @@ function UnidadHoverCell({
             </div>
 
             {investorEntries.length > 1 && (
-              <div className="mt-2 flex items-center justify-between border-t border-[#e4e7ec] pt-2 text-[11px]">
+              <div className="flex items-center justify-between border-t border-[#e4e7ec] pt-2 text-[11px]">
                 <span className="text-[#667085]">Total en el pool</span>
-                <span className="font-medium text-[#101828]">
+                <span className="tabular-nums font-medium text-[#101828]">
                   {formatPct(totalPorcentaje)}%
                 </span>
               </div>
@@ -563,7 +614,7 @@ function PorcentajeCell({
 
   if (editing) {
     return (
-      <div className="inline-flex items-center justify-end gap-1">
+      <div className="inline-flex items-center justify-start gap-1">
         <input
           ref={inputRef}
           type="number"
@@ -583,7 +634,7 @@ function PorcentajeCell({
             }
           }}
           aria-label={`Editar porcentaje de ${row.nombre}`}
-          className="w-20 rounded-lg border border-[#465fff] bg-white px-2 py-1 text-right text-xs font-medium text-[#101828] focus:outline-none focus:ring-2 focus:ring-[#465fff]/20"
+          className="w-20 rounded-lg border border-[#465fff] bg-white px-2 py-1 text-left text-xs font-medium text-[#101828] focus:outline-none focus:ring-2 focus:ring-[#465fff]/20"
         />
         <span className="text-xs text-[#667085]">%</span>
       </div>
@@ -598,7 +649,7 @@ function PorcentajeCell({
   );
 
   return (
-    <div className="inline-flex justify-end">
+    <div className="inline-flex justify-start">
       <button
         ref={triggerRef}
         type="button"
@@ -707,6 +758,7 @@ export default function LiquidacionPage() {
   const [isAddingInline, setIsAddingInline] = useState<boolean>(false);
   const [editingInversorId, setEditingInversorId] = useState<string | null>(null);
   const [invNombre, setInvNombre] = useState<string>("");
+  const [invEmail, setInvEmail] = useState<string>("");
   const [invCuit, setInvCuit] = useState<string>("");
   const [invUnidad, setInvUnidad] = useState<string>("");
   const [invPorcentaje, setInvPorcentaje] = useState<string>("");
@@ -773,6 +825,7 @@ export default function LiquidacionPage() {
       if (q) {
         const match =
           inv.nombre.toLowerCase().includes(q) ||
+          inv.email.toLowerCase().includes(q) ||
           inv.unidad.toLowerCase().includes(q) ||
           inv.cbu.toLowerCase().includes(q) ||
           inv.banco.toLowerCase().includes(q) ||
@@ -790,7 +843,7 @@ export default function LiquidacionPage() {
       id: DRAFT_INVERSOR_ID,
       desarrolloId: desarrolloActual.id,
       nombre: invNombre,
-      email: "",
+      email: invEmail,
       porcentaje: pct,
       unidad: invUnidad,
       cbu: invCbu,
@@ -809,6 +862,7 @@ export default function LiquidacionPage() {
     filteredInversores,
     desarrolloActual.id,
     invNombre,
+    invEmail,
     invPorcentaje,
     invUnidad,
     invCbu,
@@ -863,8 +917,9 @@ export default function LiquidacionPage() {
     const defaultDepto = desarrolloActual.deptos[0] ?? "";
     setEditingInversorId(null);
     setInvNombre("");
+    setInvEmail("");
     setInvCuit("");
-    setInvUnidad(defaultDepto ? `Depto 50% ${defaultDepto}` : "");
+    setInvUnidad(defaultDepto ? `50% ${defaultDepto}` : "");
     setInvPorcentaje("");
     setInvBanco("");
     setInvCbu("");
@@ -876,6 +931,7 @@ export default function LiquidacionPage() {
     setIsAddingInline(false);
     setEditingInversorId(row.id);
     setInvNombre(row.nombre);
+    setInvEmail(row.email);
     setInvCuit(row.cuit);
     setInvUnidad(row.unidad);
     setInvPorcentaje(String(row.porcentaje));
@@ -894,7 +950,7 @@ export default function LiquidacionPage() {
     const porcentajeNum = Number(invPorcentaje.replace(",", "."));
     if (
       !invNombre.trim() ||
-      !invCuit.trim() ||
+      !invEmail.trim() ||
       !invUnidad.trim() ||
       !invBanco.trim() ||
       !invCbu.trim()
@@ -910,6 +966,7 @@ export default function LiquidacionPage() {
     if (editingInversorId) {
       actualizarInversor(editingInversorId, {
         nombre: invNombre,
+        email: invEmail,
         cuit: invCuit,
         unidad: invUnidad,
         porcentaje: porcentajeNum,
@@ -924,6 +981,7 @@ export default function LiquidacionPage() {
 
     const creado = agregarInversor({
       nombre: invNombre,
+      email: invEmail,
       cuit: invCuit,
       unidad: invUnidad,
       porcentaje: porcentajeNum,
@@ -979,6 +1037,7 @@ export default function LiquidacionPage() {
     {
       key: "nombre",
       header: "Inversor",
+      sortValue: (row) => row.nombre,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
@@ -998,14 +1057,14 @@ export default function LiquidacionPage() {
                 className="w-full border-0 bg-transparent p-0 text-sm font-medium text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
               />
               <input
-                type="text"
-                value={invCuit}
+                type="email"
+                value={invEmail}
                 onChange={(e) => {
-                  setInvCuit(e.target.value);
+                  setInvEmail(e.target.value);
                   if (invError) setInvError(null);
                 }}
-                placeholder="CUIT"
-                aria-label="CUIT"
+                placeholder="email@ejemplo.com"
+                aria-label="Email"
                 className="w-full border-0 bg-transparent p-0 text-xs text-[#667085] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
               />
             </div>
@@ -1019,7 +1078,7 @@ export default function LiquidacionPage() {
             >
               {row.nombre}
             </Link>
-            <p className="text-xs text-[#667085]">CUIT {row.cuit}</p>
+            <p className="text-xs text-[#667085]">{row.email}</p>
           </div>
         );
       },
@@ -1027,6 +1086,7 @@ export default function LiquidacionPage() {
     {
       key: "unidad",
       header: "Unidad",
+      sortValue: (row) => row.unidad,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
@@ -1039,7 +1099,7 @@ export default function LiquidacionPage() {
                 setInvUnidad(e.target.value);
                 if (invError) setInvError(null);
               }}
-              placeholder="Ej: Depto 50% 1A"
+              placeholder="Ej: 50% 1A"
               aria-label="Unidad"
               className="w-full border-0 bg-transparent p-0 text-sm text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
             />
@@ -1051,7 +1111,6 @@ export default function LiquidacionPage() {
           <UnidadHoverCell
             row={row}
             investorEntries={entries}
-            desarrolloNombre={desarrolloActual.nombreCorto}
             knownUnitCodes={knownUnitCodes}
           />
         );
@@ -1060,13 +1119,14 @@ export default function LiquidacionPage() {
     {
       key: "porcentaje",
       header: "% Participacion",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.porcentaje,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
         if (isInlineEditingRow) {
           return (
-            <div className="inline-flex items-center justify-end gap-0.5 text-sm font-medium text-[#101828]">
+            <div className="inline-flex items-center justify-start gap-0.5 text-sm font-medium text-[#101828]">
               <input
                 type="text"
                 inputMode="decimal"
@@ -1077,7 +1137,7 @@ export default function LiquidacionPage() {
                 }}
                 placeholder="12.5"
                 aria-label="Porcentaje de participacion"
-                className="[field-sizing:content] min-w-[3ch] border-0 bg-transparent p-0 text-right font-mono text-sm font-medium text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
+                className="[field-sizing:content] min-w-[3ch] border-0 bg-transparent p-0 text-left font-mono text-sm font-medium text-[#101828] placeholder:text-[#98a2b3] outline-none focus:outline-none focus:ring-0"
               />
               <span className="text-[#667085]">%</span>
             </div>
@@ -1103,7 +1163,8 @@ export default function LiquidacionPage() {
     {
       key: "montoLiquidar",
       header: "Monto Neto ARS",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.montoLiquidar,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
@@ -1123,6 +1184,7 @@ export default function LiquidacionPage() {
     {
       key: "cbu",
       header: "CBU / Banco",
+      sortValue: (row) => row.banco,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
@@ -1165,10 +1227,11 @@ export default function LiquidacionPage() {
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.estadoPago,
       render: (row) => {
         if (row.id === DRAFT_INVERSOR_ID) {
           return (
-            <span className="inline-flex items-center rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#344054]">
+            <span className="inline-flex items-center whitespace-nowrap rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#344054]">
               Nuevo
             </span>
           );
@@ -1192,6 +1255,8 @@ export default function LiquidacionPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
@@ -1300,6 +1365,8 @@ export default function LiquidacionPage() {
           columns={columns}
           data={tableData}
           rowKey={(row) => row.id}
+          storageKey="liquidacion_inversores"
+          selectable={true}
           emptyText="No se encontraron inversores con los filtros aplicados."
         />
       </div>

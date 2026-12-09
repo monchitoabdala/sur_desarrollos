@@ -72,7 +72,7 @@ export function AppHeader({
       );
       return [
         { label: "Unidades", href: "/unidades" },
-        { label: `Depto ${codigo}` },
+        { label: codigo },
       ];
     }
     return [{ label: BREADCRUMB_LABELS[normalizedPath] ?? "Tendencia del Pool" }];

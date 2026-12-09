@@ -650,7 +650,7 @@ function ImpactoGastoCell({
         onMouseLeave={handleMouseLeave}
         aria-haspopup="dialog"
         aria-expanded={editOpen}
-        className={`group inline-flex cursor-pointer flex-col items-end rounded-lg border px-2 py-1 text-right transition-colors ${
+        className={`group inline-flex cursor-pointer flex-col items-start rounded-lg border px-2 py-1 text-left transition-colors ${
           editOpen
             ? "border-[#465fff] bg-[#ecf3ff]/70"
             : "border-transparent hover:border-[#e4e7ec] hover:bg-[#f9fafb]"
@@ -923,7 +923,7 @@ export default function GastosPage() {
   const handleExportCsv = () => {
     const headers = [
       "Concepto",
-      "Depto / Area",
+      "Unidad / Area",
       "Categoria",
       "Frecuencia",
       "Modalidad",
@@ -1014,7 +1014,8 @@ export default function GastosPage() {
   const columns: DataTableColumn<GastoExtraordinario>[] = [
     {
       key: "concepto",
-      header: "Concepto / Depto",
+      header: "Concepto / Unidad",
+      sortValue: (row) => row.concepto,
       render: (row) => (
         <div>
           <p className="font-medium text-[#101828]">{row.concepto}</p>
@@ -1025,6 +1026,7 @@ export default function GastosPage() {
     {
       key: "categoria",
       header: "Categoria",
+      sortValue: (row) => row.categoria,
       render: (row) => (
         <CategoriaGastoCell
           categoria={row.categoria}
@@ -1054,6 +1056,7 @@ export default function GastosPage() {
     {
       key: "tipo",
       header: "Tipo",
+      sortValue: (row) => row.frecuencia ?? "Unico",
       render: (row) => {
         const freq: FrecuenciaGasto = row.frecuencia ?? "Unico";
         const mod: ModalidadGasto = row.modalidad ?? "Fijo";
@@ -1077,7 +1080,8 @@ export default function GastosPage() {
     {
       key: "impacto",
       header: "Impacto Mes",
-      align: "right",
+      align: "left",
+      sortValue: (row) => calcularMontoGastoMes(row, resumenMes.cobradoNeto),
       render: (row) => {
         const mod: ModalidadGasto = row.modalidad ?? "Fijo";
         const impacto = calcularMontoGastoMes(row, resumenMes.cobradoNeto);
@@ -1103,6 +1107,7 @@ export default function GastosPage() {
     {
       key: "comprobante",
       header: "Comprobante / Responsable",
+      sortValue: (row) => row.fecha,
       render: (row) => (
         <div>
           <p className="text-xs font-medium text-[#344054]">
@@ -1118,6 +1123,8 @@ export default function GastosPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => {
         const impacto = calcularMontoGastoMes(row, resumenMes.cobradoNeto);
         return (
@@ -1191,7 +1198,7 @@ export default function GastosPage() {
             },
             {
               key: "depto",
-              label: "Depto / Area",
+              label: "Unidad / Area",
               value: deptoFilter,
               onChange: setDeptoFilter,
               options: deptosDisponibles,
@@ -1225,6 +1232,8 @@ export default function GastosPage() {
           columns={columns}
           data={filteredGastos}
           rowKey={(row) => row.id}
+          storageKey="gastos_pool"
+          selectable={true}
           emptyText="No hay gastos registrados para este periodo."
         />
       </div>

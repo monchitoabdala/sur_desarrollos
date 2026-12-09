@@ -279,6 +279,7 @@ export default function InversorDetailPage() {
     {
       key: "periodo",
       header: "Periodo",
+      sortValue: (row) => row.mes,
       render: (row) => (
         <div className="flex items-center gap-2">
           <span className="font-medium text-[#101828]">{row.label}</span>
@@ -291,7 +292,8 @@ export default function InversorDetailPage() {
     {
       key: "totalDistribuible",
       header: "Pool Distribuible",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.totalDistribuible,
       render: (row) => (
         <span className="text-[#344054]">
           {formatArs(row.totalDistribuible)}
@@ -301,7 +303,8 @@ export default function InversorDetailPage() {
     {
       key: "porcentaje",
       header: "% Participacion",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.porcentaje,
       render: (row) => (
         <span className="font-medium text-[#101828]">{row.porcentaje}%</span>
       ),
@@ -309,7 +312,8 @@ export default function InversorDetailPage() {
     {
       key: "montoLiquidar",
       header: "Monto Neto ARS",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.montoLiquidar,
       render: (row) => (
         <span className="font-heading font-medium text-[#101828]">
           {formatArs(row.montoLiquidar)}
@@ -319,6 +323,7 @@ export default function InversorDetailPage() {
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.pago.estadoPago,
       render: (row) => (
         <div className="space-y-0.5">
           <StatusBadge
@@ -339,6 +344,8 @@ export default function InversorDetailPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => {
         const items: RowActionItem[] = [
           ...(row.pago.estadoPago === "Pendiente"
@@ -566,6 +573,8 @@ export default function InversorDetailPage() {
           columns={columns}
           data={historialMensual}
           rowKey={(row) => row.mes}
+          storageKey="inversor_liquidaciones"
+          selectable
           emptyText="No hay liquidaciones registradas para este inversor."
         />
       </div>

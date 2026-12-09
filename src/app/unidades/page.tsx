@@ -4,6 +4,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -106,7 +107,12 @@ interface TooltipPosition {
 const TOOLTIP_MIN_WIDTH = 240;
 const ESTADO_POPOVER_WIDTH = 196;
 const TOOLTIP_GAP = 6;
-const HOVER_CLOSE_DELAY_MS = 140;
+const VIEWPORT_MARGIN = 12;
+
+function getCssZoom(): number {
+  if (typeof window === "undefined") return 1;
+  return parseFloat(window.getComputedStyle(document.documentElement).zoom || "1") || 1;
+}
 
 const ESTADOS_ETAPA_OPTIONS: {
   value: EstadoEtapaUnidad;
@@ -324,7 +330,6 @@ function InversoresCell({
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState<TooltipPosition>({
@@ -333,58 +338,67 @@ function InversoresCell({
     openUpward: false,
   });
 
-  const clearCloseTimer = useCallback(() => {
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  }, []);
-
   const updatePosition = useCallback(() => {
     const trigger = triggerRef.current;
     if (!trigger || typeof window === "undefined") return;
 
+    const zoom = getCssZoom();
     const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = VIEWPORT_MARGIN / zoom;
+
+    const popoverWidth = tooltipRef.current?.offsetWidth ?? TOOLTIP_MIN_WIDTH;
     const estimatedHeight = Math.max(84, inversores.length * 44 + 44);
-    const spaceBelow = window.innerHeight - rect.bottom;
+    const popoverHeight = tooltipRef.current?.offsetHeight ?? estimatedHeight;
+
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const spaceAbove = triggerTop - margin;
     const openUpward =
-      spaceBelow < estimatedHeight + TOOLTIP_GAP && rect.top > estimatedHeight;
+      spaceBelow < popoverHeight + TOOLTIP_GAP && spaceAbove > spaceBelow;
 
+    const rawTop = openUpward
+      ? triggerTop - TOOLTIP_GAP
+      : triggerBottom + TOOLTIP_GAP;
     const top = openUpward
-      ? rect.top - TOOLTIP_GAP
-      : rect.bottom + TOOLTIP_GAP;
-    const maxLeft = Math.max(8, window.innerWidth - TOOLTIP_MIN_WIDTH - 16);
-    const left = Math.min(Math.max(8, rect.left), maxLeft);
+      ? Math.min(viewportHeight - margin, Math.max(margin + popoverHeight, rawTop))
+      : Math.max(margin, Math.min(viewportHeight - margin - popoverHeight, rawTop));
 
-    setPosition({ top, left, openUpward });
+    const maxLeft = Math.max(margin, viewportWidth - popoverWidth - margin);
+    const left = Math.min(Math.max(margin, triggerLeft), maxLeft);
+
+    setPosition((prev) => {
+      if (
+        prev.top === top &&
+        prev.left === left &&
+        prev.openUpward === openUpward
+      ) {
+        return prev;
+      }
+      return { top, left, openUpward };
+    });
   }, [inversores.length]);
 
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined") return;
+    if (!tooltipRef.current) return;
+    updatePosition();
+  }, [open, updatePosition]);
+
   const openNow = useCallback(() => {
-    clearCloseTimer();
     notifyHoverOpen(instanceId);
     updatePosition();
     setOpen(true);
-  }, [clearCloseTimer, instanceId, updatePosition]);
-
-  const closeDelayed = useCallback(() => {
-    clearCloseTimer();
-    closeTimerRef.current = setTimeout(() => {
-      setOpen(false);
-    }, HOVER_CLOSE_DELAY_MS);
-  }, [clearCloseTimer]);
+  }, [instanceId, updatePosition]);
 
   const closeImmediate = useCallback(() => {
-    clearCloseTimer();
     setOpen(false);
-  }, [clearCloseTimer]);
+  }, []);
 
   useHoverCloseOnOtherOpen(instanceId, closeImmediate);
-
-  useEffect(() => {
-    return () => {
-      clearCloseTimer();
-    };
-  }, [clearCloseTimer]);
 
   useEffect(() => {
     if (!open) return;
@@ -426,8 +440,8 @@ function InversoresCell({
 
   if (inversores.length === 0) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs text-[#667085]">
-        <Users className="h-3.5 w-3.5 text-[#98a2b3]" />
+      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs text-[#667085]">
+        <Users className="h-3.5 w-3.5 shrink-0 text-[#98a2b3]" />
         Sin asignar
       </span>
     );
@@ -436,8 +450,6 @@ function InversoresCell({
   return (
     <div
       className="relative inline-flex"
-      onMouseEnter={openNow}
-      onMouseLeave={closeDelayed}
       onClick={(e) => e.stopPropagation()}
     >
       <button
@@ -453,20 +465,14 @@ function InversoresCell({
             openNow();
           }
         }}
-        onFocus={openNow}
-        onBlur={(e) => {
-          const next = e.relatedTarget as Node | null;
-          if (next && tooltipRef.current?.contains(next)) return;
-          closeDelayed();
-        }}
-        className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none ${
+        className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none ${
           open
             ? "border-[#465fff] bg-[#ecf3ff] text-[#465fff]"
             : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#d0d5dd] hover:bg-[#f2f4f7]"
         }`}
       >
         <Users
-          className={`h-3.5 w-3.5 ${open ? "text-[#465fff]" : "text-[#667085]"}`}
+          className={`h-3.5 w-3.5 shrink-0 ${open ? "text-[#465fff]" : "text-[#667085]"}`}
         />
         <span>
           {inversores.length === 1
@@ -481,8 +487,6 @@ function InversoresCell({
           <div
             ref={tooltipRef}
             role="tooltip"
-            onMouseEnter={openNow}
-            onMouseLeave={closeDelayed}
             onClick={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
@@ -493,7 +497,7 @@ function InversoresCell({
             className="z-50 min-w-[240px] max-w-[320px] rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
           >
             <div className="mb-2 flex items-center justify-between border-b border-[#f2f4f7] pb-1.5 text-[11px] font-medium text-[#667085]">
-              <span>Depto {codigo}</span>
+              <span>{codigo}</span>
               <span>
                 {inversores.length === 1
                   ? "1 titular"
@@ -642,9 +646,8 @@ export default function UnidadesPage() {
 
         if (inv.nombre.trim().toLowerCase().startsWith("fideicomiso")) {
           tieneFideicomiso = true;
-        } else {
-          sumComprado += extractPorcentajeUnidad(inv.unidad);
         }
+        sumComprado += extractPorcentajeUnidad(inv.unidad);
 
         const deptosCubiertos = desarrolloActual.deptos.filter((d) =>
           matchesUnidad(inv.unidad, d),
@@ -773,31 +776,20 @@ export default function UnidadesPage() {
     {
       key: "codigo",
       header: "Unidad",
+      sortValue: (row) => row.codigo,
       render: (row) => (
-        <div className="flex items-center gap-3">
-          <Link
-            href={`/unidades/${row.codigo}`}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-xs font-medium text-[#101828] transition-colors hover:border-[#465fff] hover:bg-[#ecf3ff] hover:text-[#465fff]"
-          >
-            {row.codigo}
-          </Link>
-          <div>
-            <Link
-              href={`/unidades/${row.codigo}`}
-              className="font-medium text-[#101828] transition-colors hover:text-[#465fff]"
-            >
-              Depto {row.codigo}
-            </Link>
-            <p className="text-xs text-[#667085]">
-              {row.piso} · {row.tipologia} · {row.m2} m²
-            </p>
-          </div>
-        </div>
+        <Link
+          href={`/unidades/${row.codigo}`}
+          className="inline-flex h-8 min-w-[36px] shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-2.5 text-xs font-semibold text-[#101828] transition-colors hover:border-[#465fff] hover:bg-[#ecf3ff] hover:text-[#465fff]"
+        >
+          {row.codigo}
+        </Link>
       ),
     },
     {
       key: "estadoEtapa",
       header: "Estado de Etapa",
+      sortValue: (row) => row.estadoEtapa,
       render: (row) => (
         <EstadoEtapaCell
           codigo={row.codigo}
@@ -811,6 +803,8 @@ export default function UnidadesPage() {
     {
       key: "inversores",
       header: "Inversores",
+      className: "whitespace-nowrap",
+      sortValue: (row) => row.inversoresVinculados.length,
       render: (row) => (
         <InversoresCell
           codigo={row.codigo}
@@ -821,6 +815,7 @@ export default function UnidadesPage() {
     {
       key: "porcentajeComprado",
       header: "Inversion / Suscripcion",
+      sortValue: (row) => row.porcentajeComprado,
       render: (row) => {
         const pct = row.porcentajeComprado;
         const falta = Number((100 - pct).toFixed(1));
@@ -865,9 +860,10 @@ export default function UnidadesPage() {
     {
       key: "totalPorcentajePool",
       header: "% Total en Pool",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.totalPorcentajePool,
       render: (row) => (
-        <span className="inline-flex items-center rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs font-medium text-[#101828] tabular-nums">
+        <span className="inline-flex items-center whitespace-nowrap rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs font-medium text-[#101828] tabular-nums">
           {row.totalPorcentajePool.toFixed(1)}%
         </span>
       ),
@@ -875,9 +871,10 @@ export default function UnidadesPage() {
     {
       key: "nochesAlquiladas",
       header: `Noches (${mesLabel})`,
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.nochesAlquiladas,
       render: (row) => (
-        <div className="text-right">
+        <div className="text-left">
           <p className="font-medium text-[#101828] tabular-nums">
             {row.nochesAlquiladas} noches
           </p>
@@ -895,6 +892,8 @@ export default function UnidadesPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => (
         <RowActionsMenu
           ariaLabel={`Acciones para unidad ${row.codigo}`}
@@ -1000,6 +999,8 @@ export default function UnidadesPage() {
           columns={columns}
           data={paginatedUnidades}
           rowKey={(row) => row.codigo}
+          storageKey="unidades_list"
+          selectable={true}
           page={currentPage}
           pageSize={PAGE_SIZE}
           totalItems={filteredUnidades.length}

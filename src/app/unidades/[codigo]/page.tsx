@@ -217,7 +217,6 @@ export default function UnidadDetallePage() {
       if (!matchesUnidad(inv.unidad, resolvedCodigo)) continue;
       if (inv.nombre.trim().toLowerCase().startsWith("fideicomiso")) {
         fideicomiso = true;
-        continue;
       }
       sumComprado += extractPorcentajeUnidad(inv.unidad);
     }
@@ -371,6 +370,7 @@ export default function UnidadDetallePage() {
     {
       key: "reserva",
       header: "Reserva / Factura",
+      sortValue: (row) => row.codigo,
       render: (row) => {
         const mesLabel =
           MESES_POOL.find((m) => m.id === row.mes)?.shortLabel ?? row.mes;
@@ -390,6 +390,7 @@ export default function UnidadDetallePage() {
     {
       key: "empresa",
       header: "Operadora / Huesped",
+      sortValue: (row) => row.empresa,
       render: (row) => (
         <div>
           <p className="font-medium text-[#101828]">{row.empresa}</p>
@@ -400,6 +401,7 @@ export default function UnidadDetallePage() {
     {
       key: "estadia",
       header: "Estadia / Origen",
+      sortValue: (row) => row.noches,
       render: (row) => (
         <div>
           <p className="font-medium text-[#101828] tabular-nums">
@@ -412,9 +414,10 @@ export default function UnidadDetallePage() {
     {
       key: "monto",
       header: "Importe Neto",
-      align: "right",
+      align: "left",
+      sortValue: (row) => row.montoNetoArs,
       render: (row) => (
-        <div className="text-right">
+        <div className="text-left">
           <p className="font-medium text-[#101828] tabular-nums">
             {formatArs(row.montoNetoArs)}
           </p>
@@ -432,6 +435,7 @@ export default function UnidadDetallePage() {
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.estado,
       render: (row) => (
         <div>
           <StatusBadge status={row.estado} />
@@ -447,6 +451,8 @@ export default function UnidadDetallePage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => (
         <RowActionsMenu
           ariaLabel={`Acciones para reserva ${row.codigo}`}
@@ -528,7 +534,7 @@ export default function UnidadDetallePage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="font-heading text-xl font-semibold text-[#101828]">
-                    Depto {unitSpecs.codigo}
+                    {unitSpecs.codigo}
                   </h1>
                   <StatusBadge
                     status={unitSpecs.estadoEtapa}
@@ -741,7 +747,7 @@ export default function UnidadDetallePage() {
             Historial de Reservas y Facturas
           </h2>
           <p className="text-xs text-[#667085]">
-            Todas las operaciones registradas para el Depto {unitSpecs.codigo}{" "}
+            Todas las operaciones registradas para la unidad {unitSpecs.codigo}{" "}
             en todos los periodos del pool.
           </p>
         </div>
@@ -772,11 +778,13 @@ export default function UnidadDetallePage() {
           columns={columns}
           data={paginatedReservas}
           rowKey={(row) => row.id}
+          storageKey="unidad_reservas"
+          selectable
           page={safePage}
           pageSize={PAGE_SIZE}
           totalItems={filteredReservas.length}
           onPageChange={setPage}
-          emptyText={`No hay reservas ni facturas registradas para el Depto ${unitSpecs.codigo}.`}
+          emptyText={`No hay reservas ni facturas registradas para la unidad ${unitSpecs.codigo}.`}
         />
       </div>
 

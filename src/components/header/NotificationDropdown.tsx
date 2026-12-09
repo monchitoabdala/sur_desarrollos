@@ -44,7 +44,7 @@ const SUR_NOTIFICATIONS: SurNotification[] = [
     initials: "YP",
     title: "YPF / AESA",
     action: "confirmó nueva estadía corporativa en",
-    target: "Depto 2B · 12 noches",
+    target: "2B · 12 noches",
     category: "Reservas",
     time: "Hace 3 h",
     href: "/unidades",

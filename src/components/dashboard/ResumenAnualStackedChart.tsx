@@ -433,7 +433,7 @@ export function ResumenAnualStackedChart({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Departamento
+                    Unidad
                   </label>
                   <select
                     value={activeDepto}
@@ -442,7 +442,7 @@ export function ResumenAnualStackedChart({
                   >
                     {desarrolloActual.deptos.map((d) => (
                       <option key={d} value={d}>
-                        Depto {d}
+                        {d}
                       </option>
                     ))}
                   </select>

@@ -505,6 +505,7 @@ export default function RolesPage() {
     {
       key: "usuario",
       header: "Usuario",
+      sortValue: (row) => row.nombre,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_USUARIO_ID || row.id === editingUsuarioId;
@@ -548,6 +549,7 @@ export default function RolesPage() {
     {
       key: "rol",
       header: "Rol",
+      sortValue: (row) => row.rol,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_USUARIO_ID || row.id === editingUsuarioId;
@@ -579,6 +581,7 @@ export default function RolesPage() {
     {
       key: "alcance",
       header: "Alcance",
+      sortValue: (row) => row.alcance,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_USUARIO_ID || row.id === editingUsuarioId;
@@ -603,6 +606,7 @@ export default function RolesPage() {
     {
       key: "estado",
       header: "Estado",
+      sortValue: (row) => row.estado,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_USUARIO_ID || row.id === editingUsuarioId;
@@ -631,6 +635,7 @@ export default function RolesPage() {
     {
       key: "ultimoAcceso",
       header: "Ultimo acceso",
+      sortValue: (row) => row.ultimoAcceso,
       render: (row) => (
         <span className="text-xs whitespace-nowrap text-[#667085]">
           {row.id === DRAFT_USUARIO_ID ? "Recien creado" : row.ultimoAcceso}
@@ -641,6 +646,8 @@ export default function RolesPage() {
       key: "acciones",
       header: "Acciones",
       align: "right",
+      stickyRight: true,
+      draggable: false,
       render: (row) => {
         const isInlineEditingRow =
           row.id === DRAFT_USUARIO_ID || row.id === editingUsuarioId;
@@ -842,6 +849,7 @@ export default function RolesPage() {
           columns={columns}
           data={tableData}
           rowKey={(row) => row.id}
+          storageKey="roles_usuarios"
           emptyText="No se encontraron usuarios con los filtros actuales."
         />
       </div>

@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import {
   ActionButton,
+  DataTable,
+  DataTableColumn,
   PendingChangesPopup,
   RowActionsMenu,
   StatusBadge,
@@ -230,19 +232,19 @@ function EstadoMailBadge({
 
 const INITIAL_NOTAS_MES: Record<string, string> = {
   "2026-08":
-    "La factura A-0001-083 de Vista Energy (Depto 2B) quedo pendiente de acreditacion para el siguiente cierre.",
+    "La factura A-0001-083 de Vista Energy (2B) quedo pendiente de acreditacion para el siguiente cierre.",
   "2026-09":
-    "Mes cerrado con 100% de transferencias ejecutadas a inversores. Pendiente cobro de Vista Energy (Depto 2A).",
+    "Mes cerrado con 100% de transferencias ejecutadas a inversores. Pendiente cobro de Vista Energy (2A).",
   "2026-10":
     "Se imputo renovacion anual del seguro integral del edificio ($980.000) y blanqueria corporativa 1D.",
   "2026-11":
     "Buen nivel de ocupacion corporativa. Queda pendiente la factura FC-A 0004-00001943 de Vista Energy.",
   "2026-12":
-    "Cierre parcial en curso. Se acreditaron los cobros de PAE, Techint e YPF; resta acreditar Chevron (Depto 2A).",
+    "Cierre parcial en curso. Se acreditaron los cobros de PAE, Techint e YPF; resta acreditar Chevron (2A).",
   "2027-01":
     "Inicio de ano con ocupacion estable en unidades 1A y 1B. Pendiente acreditacion de Vista Energy.",
   "2027-02":
-    "Se registraron ingresos cobrados de Chevron y PAE. Pendiente liquidacion final de Techint (Depto 2B).",
+    "Se registraron ingresos cobrados de Chevron y PAE. Pendiente liquidacion final de Techint (2B).",
 };
 
 export function CuentasYAlertas({
@@ -315,20 +317,9 @@ export function CuentasYAlertas({
   const pendingGroupKeys = inversoresAgrupados
     .filter((g) => !g.mailEnviado)
     .map((g) => g.key);
-  const allSelected =
-    allGroupKeys.length > 0 &&
-    selectedGroupKeys.length === allGroupKeys.length;
-  const someSelected = selectedGroupKeys.length > 0 && !allSelected;
   const selectedInversorIds = inversoresAgrupados
     .filter((g) => selectedKeySet.has(g.key))
     .flatMap((g) => g.inversorIds);
-
-  const toggleSelectAll = () => {
-    setBulkSelection({
-      mes: resumenMes.mes,
-      keys: allSelected ? [] : allGroupKeys,
-    });
-  };
 
   const toggleSelectGrupo = (key: string) => {
     setBulkSelection((prev) => {
@@ -356,6 +347,96 @@ export function CuentasYAlertas({
   };
   const previewGrupo =
     inversoresAgrupados.find((g) => g.key === previewGrupoKey) ?? null;
+
+  const alertasColumns: DataTableColumn<InversorAgrupado>[] = [
+    {
+      key: "inversor",
+      header: "Inversor",
+      sortValue: (g) => g.nombre,
+      className: "px-4 py-2.5",
+      headerClassName: "px-4 py-2.5",
+      render: (g) => (
+        <div>
+          <p className="text-xs font-medium text-[#101828]">{g.nombre}</p>
+          <p className="text-[11px] text-[#667085]">{g.email}</p>
+        </div>
+      ),
+    },
+    {
+      key: "participacion",
+      header: "Participacion",
+      sortValue: (g) => g.porcentajeTotal,
+      className: "px-4 py-2.5",
+      headerClassName: "px-4 py-2.5",
+      render: (g) => (
+        <div>
+          <p className="text-xs text-[#344054]">{g.unidades.join(", ")}</p>
+          <p className="text-[11px] tabular-nums text-[#98a2b3]">
+            {g.porcentajeTotal}% del pool
+          </p>
+        </div>
+      ),
+    },
+    {
+      key: "estado",
+      header: "Estado",
+      align: "left",
+      sortValue: (g) => (g.mailEnviado ? 1 : 0),
+      className: "px-4 py-2.5 whitespace-nowrap",
+      headerClassName: "px-4 py-2.5 whitespace-nowrap",
+      render: (g) => (
+        <EstadoMailBadge
+          mailEnviado={g.mailEnviado}
+          fechaMailEnviado={g.fechaMailEnviado}
+          email={g.email}
+          periodoLabel={resumenMes.label}
+          montoLiquidar={g.montoLiquidarTotal}
+          porcentajeTotal={g.porcentajeTotal}
+          onOpenMail={() => setPreviewGrupoKey(g.key)}
+        />
+      ),
+    },
+    {
+      key: "acciones",
+      header: <span className="sr-only">Acciones</span>,
+      align: "right",
+      stickyRight: true,
+      draggable: false,
+      className: "w-10 px-2 py-2.5",
+      headerClassName: "w-10 px-2 py-2.5",
+      render: (g) => (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="flex justify-end"
+        >
+          <RowActionsMenu
+            ariaLabel={`Acciones para ${g.nombre}`}
+            items={[
+              {
+                label: "Ver mail",
+                icon: <Mail className="h-4 w-4" />,
+                onClick: () => setPreviewGrupoKey(g.key),
+              },
+              {
+                label: g.mailEnviado
+                  ? "Reenviar mail (demo)"
+                  : "Simular envio (demo)",
+                icon: <Send className="h-4 w-4" />,
+                variant: "primary",
+                onClick: () =>
+                  onMarcarMailEnviado?.(resumenMes.mes, g.inversorIds),
+              },
+              {
+                label: "Ver perfil",
+                icon: <User className="h-4 w-4" />,
+                href: `/inversores/${g.id}`,
+              },
+            ]}
+          />
+        </div>
+      ),
+    },
+  ];
 
   const mesKey = resumenMes.mes;
   const savedNota = savedNotas[mesKey] ?? "";
@@ -464,6 +545,50 @@ export function CuentasYAlertas({
         {activeTab === "cuentas" && (
           <div className="flex flex-1 flex-col justify-between gap-4">
             <div>
+              <div className="mb-3 grid grid-cols-1 gap-2.5 rounded-xl border border-[#e4e7ec] bg-white p-3.5 sm:grid-cols-3">
+                <div>
+                  <p className="text-[11px] font-medium text-[#667085]">
+                    Total facturado
+                  </p>
+                  <p className="mt-0.5 font-heading text-sm font-semibold tabular-nums text-[#101828]">
+                    ${resumenMes.facturadoTotal.toLocaleString("es-AR")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#667085]">
+                    Facturado en el mes
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-medium text-[#667085]">
+                    Efectivamente cobrado
+                  </p>
+                  <p className="mt-0.5 font-heading text-sm font-semibold tabular-nums text-[#465fff]">
+                    ${resumenMes.cobradoNeto.toLocaleString("es-AR")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#667085]">
+                    Ingresos percibidos
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-[11px] font-medium text-[#667085]">
+                    Saldo pendiente
+                  </p>
+                  <p
+                    className={`mt-0.5 font-heading text-sm font-semibold tabular-nums ${
+                      resumenMes.pendienteCobrar > 0
+                        ? "text-amber-700"
+                        : "text-[#101828]"
+                    }`}
+                  >
+                    ${resumenMes.pendienteCobrar.toLocaleString("es-AR")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#667085]">
+                    Ingresará en futuros meses
+                  </p>
+                </div>
+              </div>
+
               {pendientesMes.length === 0 ? (
                 <div className="flex flex-col items-center justify-center rounded-xl border border-[#e4e7ec] bg-white px-4 py-8 text-center">
                   <CheckCircle2 className="h-7 w-7 text-emerald-600" />
@@ -488,7 +613,7 @@ export function CuentasYAlertas({
                             {res.empresa}
                           </span>
                           <span className="text-xs text-[#667085]">
-                            · Depto {res.depto}
+                            · {res.depto}
                           </span>
                           <StatusBadge status={res.estado} />
                         </div>
@@ -546,121 +671,22 @@ export function CuentasYAlertas({
         )}
 
         {activeTab === "alertas" && (
-          <div className="overflow-hidden rounded-xl border border-[#e4e7ec] bg-white">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#e4e7ec] bg-[#f9fafb] text-xs font-medium text-[#667085]">
-                  <tr>
-                    <th className="w-10 px-3 py-2.5">
-                      <input
-                        type="checkbox"
-                        checked={allSelected}
-                        ref={(el) => {
-                          if (el) el.indeterminate = someSelected;
-                        }}
-                        onChange={toggleSelectAll}
-                        aria-label="Seleccionar todos los inversores"
-                        className="h-4 w-4 cursor-pointer rounded border-[#d0d5dd] accent-[#465fff]"
-                      />
-                    </th>
-                    <th className="px-4 py-2.5 text-left">Inversor</th>
-                    <th className="px-4 py-2.5 text-left">Participacion</th>
-                    <th className="px-4 py-2.5 text-center whitespace-nowrap">
-                      Estado
-                    </th>
-                    <th className="w-10 px-2 py-2.5 text-right">
-                      <span className="sr-only">Acciones</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#e4e7ec]">
-                  {inversoresAgrupados.map((g) => (
-                    <tr
-                      key={g.key}
-                      onClick={() => toggleSelectGrupo(g.key)}
-                      className={`cursor-pointer transition-colors ${
-                        selectedKeySet.has(g.key)
-                          ? "bg-[#ecf3ff]/40 hover:bg-[#ecf3ff]/60"
-                          : "hover:bg-[#f9fafb]/80"
-                      }`}
-                    >
-                      <td
-                        onClick={(e) => e.stopPropagation()}
-                        className="w-10 px-3 py-2.5"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={selectedKeySet.has(g.key)}
-                          onChange={() => toggleSelectGrupo(g.key)}
-                          aria-label={`Seleccionar ${g.nombre}`}
-                          className="h-4 w-4 cursor-pointer rounded border-[#d0d5dd] accent-[#465fff]"
-                        />
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <p className="text-xs font-medium text-[#101828]">
-                          {g.nombre}
-                        </p>
-                        <p className="text-[11px] text-[#667085]">
-                          {g.email}
-                        </p>
-                      </td>
-                      <td className="px-4 py-2.5">
-                        <p className="text-xs text-[#344054]">
-                          {g.unidades.join(", ")}
-                        </p>
-                        <p className="text-[11px] tabular-nums text-[#98a2b3]">
-                          {g.porcentajeTotal}% del pool
-                        </p>
-                      </td>
-                      <td className="px-4 py-2.5 text-center whitespace-nowrap">
-                        <EstadoMailBadge
-                          mailEnviado={g.mailEnviado}
-                          fechaMailEnviado={g.fechaMailEnviado}
-                          email={g.email}
-                          periodoLabel={resumenMes.label}
-                          montoLiquidar={g.montoLiquidarTotal}
-                          porcentajeTotal={g.porcentajeTotal}
-                          onOpenMail={() => setPreviewGrupoKey(g.key)}
-                        />
-                      </td>
-                      <td
-                        onClick={(e) => e.stopPropagation()}
-                        className="px-2 py-2.5 text-right"
-                      >
-                        <RowActionsMenu
-                          ariaLabel={`Acciones para ${g.nombre}`}
-                          items={[
-                            {
-                              label: "Ver mail",
-                              icon: <Mail className="h-4 w-4" />,
-                              onClick: () => setPreviewGrupoKey(g.key),
-                            },
-                            {
-                              label: g.mailEnviado
-                                ? "Reenviar mail (demo)"
-                                : "Simular envio (demo)",
-                              icon: <Send className="h-4 w-4" />,
-                              variant: "primary",
-                              onClick: () =>
-                                onMarcarMailEnviado?.(
-                                  resumenMes.mes,
-                                  g.inversorIds,
-                                ),
-                            },
-                            {
-                              label: "Ver perfil",
-                              icon: <User className="h-4 w-4" />,
-                              href: `/inversores/${g.id}`,
-                            },
-                          ]}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <DataTable
+            columns={alertasColumns}
+            data={inversoresAgrupados}
+            rowKey={(g) => g.key}
+            storageKey="alertas_inversores"
+            selectable
+            selectedKeys={selectedKeySet}
+            onSelectionChange={(next) =>
+              setBulkSelection({
+                mes: resumenMes.mes,
+                keys: Array.from(next),
+              })
+            }
+            onRowClick={(g) => toggleSelectGrupo(g.key)}
+            emptyText="No hay inversores registrados para este periodo."
+          />
         )}
       </div>
     </section>

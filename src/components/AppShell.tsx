@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -40,15 +46,13 @@ import {
 const NAV_SECTIONS = [
   {
     title: "Pool y Resultados",
-    items: [
-      { href: "/", label: "Tendencia del Pool", icon: LayoutDashboard },
-      { href: "/liquidacion", label: "Inversores", icon: Landmark },
-      { href: "/unidades", label: "Unidades", icon: Building2 },
-    ],
+    items: [{ href: "/", label: "Tendencia del Pool", icon: LayoutDashboard }],
   },
   {
-    title: "Operación",
+    title: "Operaciones",
     items: [
+      { href: "/liquidacion", label: "Inversores", icon: Landmark },
+      { href: "/unidades", label: "Unidades", icon: Building2 },
       { href: "/facturacion", label: "Control de Cobros", icon: FileText },
       { href: "/gastos", label: "Gastos", icon: Receipt },
     ],
@@ -164,8 +168,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     root.style.colorScheme = "light";
   }, []);
 
-  useEffect(() => {
-    const showBadgeTemporarily = () => {
+  const updateZoom = useCallback(
+    (nextZoom: number | ((prev: number) => number)) => {
+      setZoomPercent((prev) => {
+        const target = typeof nextZoom === "function" ? nextZoom(prev) : nextZoom;
+        return Math.min(130, Math.max(60, target));
+      });
       setShowZoomBadge(true);
       if (zoomBadgeTimerRef.current) {
         clearTimeout(zoomBadgeTimerRef.current);
@@ -174,22 +182,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         setShowZoomBadge(false);
         zoomBadgeTimerRef.current = null;
       }, 1400);
-    };
+    },
+    [],
+  );
 
+  useEffect(() => {
     const handleWheel = (e: WheelEvent) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
       if (e.deltaY === 0) return;
       const step = e.deltaY < 0 ? 5 : -5;
-      setZoomPercent((prev) => Math.min(130, Math.max(60, prev + step)));
-      showBadgeTemporarily();
+      updateZoom((prev) => prev + step);
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === "0") {
+      if (!e.ctrlKey || e.metaKey) return;
+      if (e.key === "0") {
         e.preventDefault();
-        setZoomPercent(100);
-        showBadgeTemporarily();
+        updateZoom(100);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        updateZoom((prev) => prev + 5);
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        updateZoom((prev) => prev - 5);
       }
     };
 
@@ -209,7 +225,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }
       ).zoom = "";
     };
-  }, []);
+  }, [updateZoom]);
 
   useEffect(() => {
     (
@@ -220,15 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [zoomPercent]);
 
   const handleResetZoom = () => {
-    setZoomPercent(100);
-    setShowZoomBadge(true);
-    if (zoomBadgeTimerRef.current) {
-      clearTimeout(zoomBadgeTimerRef.current);
-    }
-    zoomBadgeTimerRef.current = setTimeout(() => {
-      setShowZoomBadge(false);
-      zoomBadgeTimerRef.current = null;
-    }, 1400);
+    updateZoom(100);
   };
 
   useEffect(() => {
@@ -280,7 +288,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setHuesped("");
     setModalOpen(false);
     showConfirmation(
-      `Reserva ${creada.codigo} (${creada.empresa} - Depto ${creada.depto}) cargada al pool.`,
+      `Reserva ${creada.codigo} (${creada.empresa} - ${creada.depto}) cargada al pool.`,
     );
   };
 
@@ -351,7 +359,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
                 </div>
                 <p className="mt-0.5 truncate text-[11px] font-medium text-[#667085]">
-                  Sur Desarrollos · {desarrolloActual.unidadesTotales} deptos
+                  Sur Desarrollos · {desarrolloActual.unidadesTotales} unidades
                 </p>
               </div>
             </button>
@@ -388,7 +396,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                             {desarrollo.nombre}
                           </p>
                           <p className="mt-0.5 truncate text-[11px] text-[#667085]">
-                            {desarrollo.unidadesTotales} deptos ·{" "}
+                            {desarrollo.unidadesTotales} unidades ·{" "}
                             {desarrollo.estado}
                           </p>
                         </div>
@@ -632,7 +640,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
                 <div>
                   <label className="mb-1.5 block text-xs font-medium text-[#344054]">
-                    Departamento
+                    Unidad
                   </label>
                   <select
                     value={depto}
@@ -641,7 +649,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   >
                     {desarrolloActual.deptos.map((d) => (
                       <option key={d} value={d}>
-                        Depto {d}
+                        {d}
                       </option>
                     ))}
                   </select>
