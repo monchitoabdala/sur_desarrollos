@@ -108,7 +108,7 @@ function EgresoPctRows({
         return (
           <tr
             key={item.key}
-            className="group bg-white transition-colors hover:bg-[#f9fafb]/50"
+            className="group bg-white transition-colors hover:bg-[#f9fafb]"
           >
             <td className="py-2 pr-4 pl-7">
               <p className="text-xs font-normal text-[#667085]">
@@ -119,7 +119,7 @@ function EgresoPctRows({
               {isEditingPct ? (
                 <span
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-baseline justify-end"
+                  className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5"
                 >
                   <input
                     type="text"
@@ -165,7 +165,7 @@ function EgresoPctRows({
               ) : isEditingAmt ? (
                 <span
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-baseline justify-end text-[#344054]"
+                  className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5 text-[#344054]"
                 >
                   <span>- $</span>
                   <input
@@ -908,7 +908,7 @@ export function IngresosDonutChart({
               <col className="w-20" />
               <col className="w-36" />
             </colgroup>
-          <thead className="border-b border-[#eaecf0] bg-white text-xs font-medium text-[#667085]">
+          <thead className="border-b border-[#eaecf0] bg-transparent text-xs font-medium text-[#667085]">
             <tr>
               <th className="px-4 py-2.5 text-left">Concepto</th>
               <th className="px-4 py-2.5 text-right whitespace-nowrap">%</th>
@@ -919,7 +919,7 @@ export function IngresosDonutChart({
           </thead>
 
           <tbody className="divide-y divide-[#eaecf0]">
-            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]/50">
+            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
               <td className="px-4 py-2.5">
                 <p className="font-medium text-[#101828]">{primaryTitle}</p>
               </td>
@@ -928,7 +928,7 @@ export function IngresosDonutChart({
               </td>
               <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
                 {editingField === primaryField ? (
-                  <span className="inline-flex items-baseline justify-end">
+                  <span className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5">
                     <span>+ $</span>
                     <input
                       type="text"
@@ -977,7 +977,7 @@ export function IngresosDonutChart({
               </td>
             </tr>
 
-            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]/50">
+            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
               <td className="px-4 py-2.5">
                 <p className="font-medium text-[#101828]">
                   Gastos y deducciones
@@ -988,7 +988,7 @@ export function IngresosDonutChart({
               </td>
               <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
                 {editingField === "totalDeducciones" ? (
-                  <span className="inline-flex items-baseline justify-end">
+                  <span className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5">
                     <span>- $</span>
                     <input
                       type="text"
@@ -1052,7 +1052,7 @@ export function IngresosDonutChart({
               onResetItem={handleResetPctItem}
             />
 
-            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]/50">
+            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
               <td className="py-2 pr-4 pl-7">
                 <p className="text-xs font-normal text-[#667085]">
                   Gastos Fijos / Extraordinarios
@@ -1065,7 +1065,7 @@ export function IngresosDonutChart({
                 {editingField === "gastos" ? (
                   <span
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-baseline justify-end text-[#344054]"
+                    className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5 text-[#344054]"
                   >
                     <span>- $</span>
                     <input
@@ -1121,7 +1121,7 @@ export function IngresosDonutChart({
           </table>
         </div>
 
-        <div className="mt-auto overflow-x-auto border-t border-[#e4e7ec] bg-white">
+        <div className="mt-auto overflow-x-auto border-t border-[#e4e7ec] bg-transparent">
           <table className="w-full text-left text-sm">
             <colgroup>
               <col />

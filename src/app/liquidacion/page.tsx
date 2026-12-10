@@ -262,24 +262,46 @@ interface UnidadHoverCellProps {
   row: InversorLiquidacion;
   investorEntries: InversorLiquidacion[];
   knownUnitCodes: Set<string>;
+  deptosDisponibles: string[];
+  onAddUnidad: (params: { unidadCode: string; fraccionPct: number }) => void;
 }
 
 function UnidadHoverCell({
   row,
   investorEntries,
   knownUnitCodes,
+  deptosDisponibles,
+  onAddUnidad,
 }: UnidadHoverCellProps) {
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const [isAddingUnidad, setIsAddingUnidad] = useState(false);
+  const [selectedUnidad, setSelectedUnidad] = useState<string>("");
+  const [fraccionInput, setFraccionInput] = useState<string>("50");
   const [position, setPosition] = useState<FloatingPosition>({
     top: 0,
     left: 0,
     openUpward: false,
   });
 
-  const close = useCallback(() => setOpen(false), []);
+  const orderedDeptos = useMemo(() => {
+    const owned = new Set<string>();
+    for (const entry of investorEntries) {
+      for (const code of extractUnidadCodes(entry.unidad, knownUnitCodes)) {
+        owned.add(code);
+      }
+    }
+    const notOwned = deptosDisponibles.filter((d) => !owned.has(d));
+    const alreadyOwned = deptosDisponibles.filter((d) => owned.has(d));
+    return [...notOwned, ...alreadyOwned];
+  }, [deptosDisponibles, investorEntries, knownUnitCodes]);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    setIsAddingUnidad(false);
+  }, []);
   useHoverCloseOnOtherOpen(instanceId, close);
 
   const updatePosition = useCallback(() => {
@@ -329,7 +351,7 @@ function UnidadHoverCell({
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, updatePosition]);
+  }, [open, isAddingUnidad, investorEntries.length, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -342,9 +364,13 @@ function UnidadHoverCell({
         return;
       }
       setOpen(false);
+      setIsAddingUnidad(false);
     };
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") {
+        setOpen(false);
+        setIsAddingUnidad(false);
+      }
     };
     const handleReposition = () => updatePosition();
 
@@ -364,11 +390,39 @@ function UnidadHoverCell({
     e.stopPropagation();
     if (open) {
       setOpen(false);
+      setIsAddingUnidad(false);
       return;
     }
     notifyHoverOpen(instanceId);
     updatePosition();
     setOpen(true);
+  };
+
+  const handleOpenAddForm = (e: React.MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    setSelectedUnidad(orderedDeptos[0] ?? "");
+    setFraccionInput("50");
+    setIsAddingUnidad(true);
+  };
+
+  const parsedFraccion = Number(fraccionInput.replace(",", "."));
+  const validFraccion =
+    Number.isFinite(parsedFraccion) && parsedFraccion >= 1 && parsedFraccion <= 100;
+  const clampedFraccion = validFraccion ? parsedFraccion : 0;
+  const poolImpactStr = (
+    (clampedFraccion / 100) *
+    (100 / Math.max(1, deptosDisponibles.length))
+  ).toFixed(2);
+
+  const handleConfirmAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!selectedUnidad || !validFraccion) return;
+    onAddUnidad({
+      unidadCode: selectedUnidad,
+      fraccionPct: parsedFraccion,
+    });
+    setIsAddingUnidad(false);
   };
 
   const extraCount = Math.max(0, investorEntries.length - 1);
@@ -394,7 +448,7 @@ function UnidadHoverCell({
         <span>{row.unidad}</span>
         {extraCount > 0 && (
           <span className="rounded-full bg-[#f2f4f7] px-1.5 py-0.5 text-[10px] font-medium text-[#475467]">
-            +{extraCount} mas
+            +{extraCount}
           </span>
         )}
       </button>
@@ -406,6 +460,8 @@ function UnidadHoverCell({
             ref={tooltipRef}
             role="dialog"
             aria-label={`Unidades de ${row.nombre}`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
               top: position.top,
@@ -489,6 +545,75 @@ function UnidadHoverCell({
                 <span className="tabular-nums font-medium text-[#101828]">
                   {formatPct(totalPorcentaje)}%
                 </span>
+              </div>
+            )}
+
+            {deptosDisponibles.length > 0 && (
+              <div className="mt-2 border-t border-[#e4e7ec] pt-2">
+                {!isAddingUnidad ? (
+                  <button
+                    type="button"
+                    onClick={handleOpenAddForm}
+                    className="cursor-pointer text-xs font-medium text-[#465fff] hover:text-[#3641f5]"
+                  >
+                    + Agregar unidad
+                  </button>
+                ) : (
+                  <form onSubmit={handleConfirmAdd} className="space-y-2">
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        aria-label="Unidad a agregar"
+                        value={selectedUnidad}
+                        onChange={(e) => setSelectedUnidad(e.target.value)}
+                        className="h-7 min-w-0 flex-1 rounded-md border border-[#d0d5dd] bg-white px-2 text-xs text-[#101828] outline-none focus:border-[#465fff]"
+                      >
+                        {orderedDeptos.map((depto) => (
+                          <option key={depto} value={depto}>
+                            {depto}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="flex h-7 w-20 shrink-0 items-center rounded-md border border-[#d0d5dd] bg-white px-2 focus-within:border-[#465fff]">
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          step="any"
+                          aria-label="Porcentaje de la unidad"
+                          value={fraccionInput}
+                          onChange={(e) => setFraccionInput(e.target.value)}
+                          className="w-full min-w-0 border-0 bg-transparent p-0 text-right font-mono text-xs text-[#101828] outline-none"
+                        />
+                        <span className="ml-1 text-[11px] text-[#667085]">%</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="tabular-nums text-[11px] text-[#667085]">
+                        {poolImpactStr}% pool
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIsAddingUnidad(false);
+                          }}
+                          className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-[#667085] hover:bg-[#f2f4f7] hover:text-[#344054]"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={!selectedUnidad || !validFraccion}
+                          className="cursor-pointer rounded-md bg-[#465fff] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3641f5] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Agregar
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                )}
               </div>
             )}
           </div>,
@@ -1112,6 +1237,27 @@ export default function LiquidacionPage() {
             row={row}
             investorEntries={entries}
             knownUnitCodes={knownUnitCodes}
+            deptosDisponibles={desarrolloActual.deptos}
+            onAddUnidad={({ unidadCode, fraccionPct }) => {
+              const poolPct = Number(
+                (
+                  (fraccionPct / 100) *
+                  (100 / Math.max(1, desarrolloActual.deptos.length))
+                ).toFixed(2),
+              );
+              agregarInversor({
+                nombre: row.nombre,
+                email: row.email,
+                cuit: row.cuit,
+                banco: row.banco,
+                cbu: row.cbu,
+                unidad: `${fraccionPct}% ${unidadCode}`,
+                porcentaje: poolPct,
+              });
+              showToast(
+                `Unidad ${unidadCode} (${fraccionPct}%) agregada a ${row.nombre}.`,
+              );
+            }}
           />
         );
       },

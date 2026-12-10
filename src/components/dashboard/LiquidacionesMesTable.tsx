@@ -29,6 +29,7 @@ import {
   FileUp,
   GripVertical,
   Mail,
+  Receipt,
   RotateCcw,
   Search,
   Send,
@@ -45,7 +46,6 @@ import {
   ActionButton,
   FloatingToast,
   RowActionsMenu,
-  StatusBadge,
 } from "@/components/ui";
 import {
   EstadoPagoInversor,
@@ -67,6 +67,7 @@ type ColumnId =
   | "banco"
   | "importe"
   | "estadoPago"
+  | "liquidacionPdf"
   | "comprobante"
   | "notificacion";
 
@@ -76,11 +77,12 @@ const DEFAULT_COLUMN_ORDER: ColumnId[] = [
   "banco",
   "importe",
   "estadoPago",
+  "liquidacionPdf",
   "comprobante",
   "notificacion",
 ];
 
-const STORAGE_KEY = "sur_liquidaciones_col_order_v2";
+const STORAGE_KEY = "sur_liquidaciones_col_order_v3";
 
 const COLUMN_META: Record<
   ColumnId,
@@ -91,7 +93,8 @@ const COLUMN_META: Record<
   banco: { label: "Datos Bancarios", nowrap: true },
   importe: { label: "Importe a liquidar", nowrap: true },
   estadoPago: { label: "Estado de pago", nowrap: true },
-  comprobante: { label: "Documentos", nowrap: true },
+  liquidacionPdf: { label: "Liquidación", nowrap: true },
+  comprobante: { label: "Comprobante", nowrap: true },
   notificacion: { label: "Notificacion", nowrap: true },
 };
 
@@ -1491,6 +1494,9 @@ export function LiquidacionesMesTable({
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [copiedCbuKey, setCopiedCbuKey] = useState<string | null>(null);
+  const [dragOverComprobanteKey, setDragOverComprobanteKey] = useState<
+    string | null
+  >(null);
   const [comprobantesByKey, setComprobantesByKey] = useState<
     Record<string, ComprobanteAdjunto>
   >({});
@@ -1517,6 +1523,9 @@ export function LiquidacionesMesTable({
     nombre: string;
     adjunto: ComprobanteAdjunto;
   } | null>(null);
+  const [whatsappSentByKey, setWhatsappSentByKey] = useState<
+    Record<string, string>
+  >({});
   const [docHoverTooltip, setDocHoverTooltip] = useState<{
     text: string;
     rect: {
@@ -1541,7 +1550,11 @@ export function LiquidacionesMesTable({
     });
   };
   const [docConfirmTooltip, setDocConfirmTooltip] = useState<{
-    action: "generate_pdf" | "remove_liquidacion" | "remove_comprobante";
+    action:
+      | "generate_pdf"
+      | "remove_liquidacion"
+      | "remove_comprobante"
+      | "send_whatsapp";
     key: string;
     grupo: InversorAgrupado;
     title: string;
@@ -1625,41 +1638,6 @@ export function LiquidacionesMesTable({
     uploadTargetKeyRef.current = comprobanteKey;
     fileInputRef.current?.click();
   }, []);
-
-  const handleFileInputChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      const targetKey = uploadTargetKeyRef.current;
-      e.target.value = "";
-      uploadTargetKeyRef.current = null;
-      if (!file || !targetKey) return;
-
-      const url = URL.createObjectURL(file);
-      const sizeLabel =
-        file.size < 1024 * 1024
-          ? `${Math.max(1, Math.round(file.size / 1024))} KB`
-          : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
-
-      setComprobantesByKey((prev) => {
-        const existing = prev[targetKey];
-        if (existing) {
-          URL.revokeObjectURL(existing.url);
-        }
-        return {
-          ...prev,
-          [targetKey]: {
-            name: file.name,
-            sizeLabel,
-            url,
-            type: file.type,
-          },
-        };
-      });
-
-      showToast(`Comprobante "${file.name}" adjuntado.`);
-    },
-    [showToast],
-  );
 
   const handleRemoveComprobante = useCallback((comprobanteKey: string) => {
     setComprobantesByKey((prev) => {
@@ -1916,6 +1894,11 @@ export function LiquidacionesMesTable({
         case "estadoPago":
           cmp = a.estadoPago.localeCompare(b.estadoPago, "es");
           break;
+        case "liquidacionPdf":
+          cmp =
+            Number(!removedAutoPdfByKey[`${resumenMes.mes}::${a.key}`]) -
+            Number(!removedAutoPdfByKey[`${resumenMes.mes}::${b.key}`]);
+          break;
         case "comprobante":
           cmp =
             Number(Boolean(comprobantesByKey[`${resumenMes.mes}::${a.key}`])) -
@@ -1927,7 +1910,14 @@ export function LiquidacionesMesTable({
       }
       return cmp * dir;
     });
-  }, [comprobantesByKey, filteredGrupos, resumenMes.mes, sortDir, sortKey]);
+  }, [
+    comprobantesByKey,
+    filteredGrupos,
+    removedAutoPdfByKey,
+    resumenMes.mes,
+    sortDir,
+    sortKey,
+  ]);
 
   const selectedGroupKeys = useMemo(
     () => (bulkSelection.mes === resumenMes.mes ? bulkSelection.keys : []),
@@ -2004,6 +1994,75 @@ export function LiquidacionesMesTable({
       showToast(`Pago registrado para ${g.nombre}`);
     },
     [onRegistrarPago, resumenMes.mes, showToast],
+  );
+
+  const attachComprobanteFile = useCallback(
+    (comprobanteKey: string, file: File) => {
+      const isValidFile =
+        file.type.startsWith("image/") ||
+        file.type === "application/pdf" ||
+        /\.(pdf|png|jpe?g|webp|gif)$/i.test(file.name);
+
+      if (!isValidFile) {
+        showToast("Formato no válido. Adjuntá un PDF o imagen.");
+        return;
+      }
+
+      const url = URL.createObjectURL(file);
+      const sizeLabel =
+        file.size < 1024 * 1024
+          ? `${Math.max(1, Math.round(file.size / 1024))} KB`
+          : `${(file.size / (1024 * 1024)).toFixed(1)} MB`;
+
+      setComprobantesByKey((prev) => {
+        const existing = prev[comprobanteKey];
+        if (existing) {
+          URL.revokeObjectURL(existing.url);
+        }
+        return {
+          ...prev,
+          [comprobanteKey]: {
+            name: file.name,
+            sizeLabel,
+            url,
+            type: file.type,
+          },
+        };
+      });
+
+      if (autoConfig.autoPagoPorComprobante?.enabled) {
+        const grupo = inversoresAgrupados.find(
+          (g) => `${resumenMes.mes}::${g.key}` === comprobanteKey,
+        );
+        if (grupo && grupo.estadoPago !== "Pagado") {
+          handleRegistrarPago(grupo);
+          showToast(`Comprobante "${file.name}" adjuntado y pago registrado.`);
+          return;
+        }
+      }
+
+      showToast(`Comprobante "${file.name}" adjuntado.`);
+    },
+    [
+      autoConfig.autoPagoPorComprobante?.enabled,
+      handleRegistrarPago,
+      inversoresAgrupados,
+      resumenMes.mes,
+      showToast,
+    ],
+  );
+
+  const handleFileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      const targetKey = uploadTargetKeyRef.current;
+      e.target.value = "";
+      uploadTargetKeyRef.current = null;
+      if (!file || !targetKey) return;
+
+      attachComprobanteFile(targetKey, file);
+    },
+    [attachComprobanteFile],
   );
 
   const handleMarcarPendiente = useCallback(
@@ -2242,12 +2301,6 @@ export function LiquidacionesMesTable({
             <h2 className="font-heading text-base font-semibold text-[#101828]">
               Liquidaciones de {resumenMes.label}
             </h2>
-            <p className="mt-0.5 text-xs text-[#667085] tabular-nums">
-              {inversoresAgrupados.length}{" "}
-              {inversoresAgrupados.length === 1 ? "inversor" : "inversores"} ·{" "}
-              {pagadosCount} {pagadosCount === 1 ? "pagado" : "pagados"} ·{" "}
-              {unnotifiedCount} sin notificar
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2460,7 +2513,7 @@ export function LiquidacionesMesTable({
               {sortedGrupos.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={9}
+                    colSpan={columnOrder.length + 2}
                     className="px-5 py-10 text-center text-xs text-[#667085]"
                   >
                     <p>
@@ -2614,7 +2667,7 @@ export function LiquidacionesMesTable({
                                 />
                               </td>
                             );
-                          case "comprobante": {
+                          case "liquidacionPdf": {
                             const isAutoLiquidacionRemoved = Boolean(
                               removedAutoPdfByKey[comprobanteKey],
                             );
@@ -2624,7 +2677,7 @@ export function LiquidacionesMesTable({
                                 onClick={(e) => e.stopPropagation()}
                                 className="px-4 py-3 whitespace-nowrap"
                               >
-                                <div className="flex items-center justify-start gap-1.5">
+                                <div className="flex items-center justify-start">
                                   {isAutoLiquidacionRemoved ? (
                                     <button
                                       type="button"
@@ -2663,9 +2716,10 @@ export function LiquidacionesMesTable({
                                       }
                                       onBlur={() => setDocHoverTooltip(null)}
                                       aria-label={`Generar PDF de liquidación para ${g.nombre}`}
-                                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-dashed border-gray-300 bg-white text-gray-400 transition-colors hover:border-blue-300 hover:bg-blue-50/40 hover:text-[#465fff]"
+                                      className="inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-dashed border-gray-300 bg-white px-2.5 text-[11px] font-medium text-[#667085] transition-colors hover:border-blue-300 hover:bg-blue-50/40 hover:text-[#465fff]"
                                     >
-                                      <FilePlus2 className="h-3.5 w-3.5" />
+                                      <FilePlus2 className="h-3.5 w-3.5 shrink-0" />
+                                      <span>Generar</span>
                                     </button>
                                   ) : (
                                     <div className="relative inline-flex group/doc">
@@ -2692,9 +2746,10 @@ export function LiquidacionesMesTable({
                                         }
                                         onBlur={() => setDocHoverTooltip(null)}
                                         aria-label={`Ver PDF de liquidación de ${g.nombre}`}
-                                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-blue-200/80 bg-blue-50/70 text-[#465fff] transition-colors hover:bg-blue-100/80"
+                                        className="inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-blue-200/80 bg-blue-50/70 px-2.5 text-[11px] font-medium text-[#465fff] transition-colors hover:bg-blue-100/80"
                                       >
-                                        <FileSpreadsheet className="h-3.5 w-3.5" />
+                                        <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+                                        <span>PDF</span>
                                       </button>
                                       <button
                                         type="button"
@@ -2739,6 +2794,70 @@ export function LiquidacionesMesTable({
                                       </button>
                                     </div>
                                   )}
+                                </div>
+                              </td>
+                            );
+                          }
+                          case "comprobante": {
+                            const isDragOverComprobante =
+                              dragOverComprobanteKey === comprobanteKey;
+                            return (
+                              <td
+                                key={colId}
+                                onClick={(e) => e.stopPropagation()}
+                                onDragEnter={(e) => {
+                                  if (!e.dataTransfer.types.includes("Files")) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setDragOverComprobanteKey(comprobanteKey);
+                                }}
+                                onDragOver={(e) => {
+                                  if (!e.dataTransfer.types.includes("Files")) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = "copy";
+                                  if (
+                                    dragOverComprobanteKey !== comprobanteKey
+                                  ) {
+                                    setDragOverComprobanteKey(comprobanteKey);
+                                  }
+                                }}
+                                onDragLeave={(e) => {
+                                  if (!e.dataTransfer.types.includes("Files")) {
+                                    return;
+                                  }
+                                  if (
+                                    e.currentTarget.contains(
+                                      e.relatedTarget as Node | null,
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  setDragOverComprobanteKey((prev) =>
+                                    prev === comprobanteKey ? null : prev,
+                                  );
+                                }}
+                                onDrop={(e) => {
+                                  if (!e.dataTransfer.types.includes("Files")) {
+                                    return;
+                                  }
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setDragOverComprobanteKey((prev) =>
+                                    prev === comprobanteKey ? null : prev,
+                                  );
+                                  const file = e.dataTransfer.files?.[0];
+                                  if (file) {
+                                    attachComprobanteFile(comprobanteKey, file);
+                                  }
+                                }}
+                                className="px-4 py-3 whitespace-nowrap"
+                              >
+                                <div className="flex items-center justify-start">
                                   {adjunto ? (
                                     <div className="relative inline-flex group/doc">
                                       <button
@@ -2768,9 +2887,18 @@ export function LiquidacionesMesTable({
                                         }
                                         onBlur={() => setDocHoverTooltip(null)}
                                         aria-label={`Ver comprobante de ${g.nombre}`}
-                                        className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 transition-colors hover:bg-emerald-100/80"
+                                        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-medium transition-colors ${
+                                          isDragOverComprobante
+                                            ? "border-emerald-400 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-200/70"
+                                            : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
+                                        }`}
                                       >
-                                        <FileText className="h-3.5 w-3.5" />
+                                        <Receipt className="h-3.5 w-3.5 shrink-0" />
+                                        <span>
+                                          {isDragOverComprobante
+                                            ? "Soltar"
+                                            : "Ver"}
+                                        </span>
                                       </button>
                                       <button
                                         type="button"
@@ -2840,56 +2968,137 @@ export function LiquidacionesMesTable({
                                       }
                                       onBlur={() => setDocHoverTooltip(null)}
                                       aria-label={`Adjuntar comprobante para ${g.nombre}`}
-                                      className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-dashed border-gray-300 bg-white text-gray-400 transition-colors hover:border-[#465fff] hover:bg-[#ecf3ff]/40 hover:text-[#465fff]"
+                                      className={`inline-flex h-7 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-lg border border-dashed px-2.5 text-[11px] font-medium transition-colors ${
+                                        isDragOverComprobante
+                                          ? "border-emerald-400 bg-emerald-50 text-emerald-700 ring-2 ring-emerald-200/70"
+                                          : "border-gray-300 bg-white text-[#667085] hover:border-emerald-300 hover:bg-emerald-50/40 hover:text-emerald-700"
+                                      }`}
                                     >
-                                      <FileUp className="h-3.5 w-3.5" />
+                                      <FileUp className="h-3.5 w-3.5 shrink-0" />
+                                      <span>
+                                        {isDragOverComprobante
+                                          ? "Soltar"
+                                          : "Subir"}
+                                      </span>
                                     </button>
                                   )}
                                 </div>
                               </td>
                             );
                           }
-                          case "notificacion":
+                          case "notificacion": {
+                            const whatsappFecha =
+                              whatsappSentByKey[comprobanteKey];
+                            const mailTooltipText = g.mailEnviado
+                              ? `Mail enviado${fechaMail ? ` el ${fechaMail}` : ""}`
+                              : "Mail: Sin notificar";
+                            const whatsappTooltipText = whatsappFecha
+                              ? `WhatsApp enviado el ${whatsappFecha}`
+                              : "WhatsApp: Sin notificar";
                             return (
                               <td
                                 key={colId}
                                 onClick={(e) => e.stopPropagation()}
                                 className="px-4 py-3 whitespace-nowrap"
                               >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    openMailModal({
-                                      type: "single",
-                                      grupo: g,
-                                    })
-                                  }
-                                  title={
-                                    g.mailEnviado
-                                      ? "Ver detalle del aviso"
-                                      : "Enviar notificacion de liquidacion"
-                                  }
-                                  className="flex cursor-pointer flex-col items-start text-left focus:outline-none"
-                                >
-                                  <StatusBadge
-                                    status={
+                                <div className="flex items-center justify-start gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDocHoverTooltip(null);
+                                      openMailModal({
+                                        type: "single",
+                                        grupo: g,
+                                        mailType: "liquidacion",
+                                      });
+                                    }}
+                                    onMouseEnter={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        mailTooltipText,
+                                      )
+                                    }
+                                    onFocus={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        mailTooltipText,
+                                      )
+                                    }
+                                    onMouseLeave={() =>
+                                      setDocHoverTooltip(null)
+                                    }
+                                    onBlur={() => setDocHoverTooltip(null)}
+                                    aria-label={`${mailTooltipText} - ${g.nombre}`}
+                                    className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
                                       g.mailEnviado
-                                        ? "Notificado"
-                                        : "Sin notificar"
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
+                                        : "border-[#e4e7ec] bg-[#f9fafb] text-[#667085] hover:border-[#d0d5dd] hover:text-[#101828]"
+                                    }`}
+                                  >
+                                    <Mail className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDocHoverTooltip(null);
+                                      const rect =
+                                        e.currentTarget.getBoundingClientRect();
+                                      setDocConfirmTooltip({
+                                        action: "send_whatsapp",
+                                        key: comprobanteKey,
+                                        grupo: g,
+                                        title: `¿Enviar resumen de ${resumenMes.label} por WhatsApp a ${g.nombre}?`,
+                                        anchorRect: {
+                                          top: rect.top,
+                                          bottom: rect.bottom,
+                                          left: rect.left,
+                                          right: rect.right,
+                                        },
+                                      });
+                                    }}
+                                    onMouseEnter={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        whatsappTooltipText,
+                                      )
                                     }
-                                    variant={
-                                      g.mailEnviado ? "success" : "warning"
+                                    onFocus={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        whatsappTooltipText,
+                                      )
                                     }
-                                    className="transition-opacity hover:opacity-85"
-                                  />
-                                  {g.mailEnviado && fechaMail && (
-                                    <span className="mt-1 text-[11px] tabular-nums text-[#667085]">
-                                      {fechaMail}
-                                    </span>
-                                  )}
-                                </button>
+                                    onMouseLeave={() =>
+                                      setDocHoverTooltip(null)
+                                    }
+                                    onBlur={() => setDocHoverTooltip(null)}
+                                    aria-label={`${whatsappTooltipText} - ${g.nombre}`}
+                                    className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                                      whatsappFecha
+                                        ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
+                                        : "border-[#e4e7ec] bg-[#f9fafb] text-[#667085] hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700"
+                                    }`}
+                                  >
+                                    <svg
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      className="h-3.5 w-3.5"
+                                      aria-hidden="true"
+                                    >
+                                      <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
+                                      <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
+                                    </svg>
+                                  </button>
+                                </div>
                               </td>
                             );
+                          }
                         }
                       })}
                       <td
@@ -3659,6 +3868,29 @@ export function LiquidacionesMesTable({
         onSave={(nextConfig) => {
           setAutoConfig(nextConfig);
           setAutoModalOpen(false);
+          if (nextConfig.autoPagoPorComprobante.enabled) {
+            let pagosRegistrados = 0;
+            for (const g of inversoresAgrupados) {
+              const comprobanteKey = `${resumenMes.mes}::${g.key}`;
+              if (
+                comprobantesByKey[comprobanteKey] &&
+                g.estadoPago === "Pendiente"
+              ) {
+                for (const id of g.inversorIds) {
+                  onRegistrarPago(id, undefined, resumenMes.mes);
+                }
+                pagosRegistrados += 1;
+              }
+            }
+            if (pagosRegistrados > 0) {
+              showToast(
+                pagosRegistrados === 1
+                  ? "Automatizaciones actualizadas y 1 pago pendiente registrado."
+                  : `Automatizaciones actualizadas y ${pagosRegistrados} pagos pendientes registrados.`,
+              );
+              return;
+            }
+          }
           showToast("Automatizaciones del pool actualizadas.");
         }}
       />
@@ -3900,9 +4132,11 @@ export function LiquidacionesMesTable({
             <p className="text-xs font-semibold text-[#101828]">
               {docConfirmTooltip.title}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-[#667085]">
-              {docConfirmTooltip.grupo.nombre}
-            </p>
+            {docConfirmTooltip.action !== "send_whatsapp" && (
+              <p className="mt-0.5 truncate text-[11px] text-[#667085]">
+                {docConfirmTooltip.grupo.nombre}
+              </p>
+            )}
             <div className="mt-2.5 flex items-center justify-end gap-1.5">
               <button
                 type="button"
@@ -3922,6 +4156,19 @@ export function LiquidacionesMesTable({
                     docConfirmTooltip.action === "remove_liquidacion"
                   ) {
                     handleRemoveLiquidacionDoc(docConfirmTooltip.key);
+                  } else if (docConfirmTooltip.action === "send_whatsapp") {
+                    const now = new Date();
+                    const dd = String(now.getDate()).padStart(2, "0");
+                    const mm = String(now.getMonth() + 1).padStart(2, "0");
+                    const yyyy = now.getFullYear();
+                    const fechaHoy = `${dd}/${mm}/${yyyy}`;
+                    setWhatsappSentByKey((prev) => ({
+                      ...prev,
+                      [docConfirmTooltip.key]: fechaHoy,
+                    }));
+                    showToast(
+                      `WhatsApp enviado a ${docConfirmTooltip.grupo.nombre} (modo demo).`,
+                    );
                   } else {
                     handleRemoveComprobante(docConfirmTooltip.key);
                   }
@@ -3930,12 +4177,16 @@ export function LiquidacionesMesTable({
                 className={`cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-medium text-white transition-colors ${
                   docConfirmTooltip.action === "generate_pdf"
                     ? "bg-[#465fff] hover:bg-[#3641f5]"
-                    : "bg-[#d92d20] hover:bg-[#b42318]"
+                    : docConfirmTooltip.action === "send_whatsapp"
+                      ? "bg-[#12b76a] hover:bg-[#039855]"
+                      : "bg-[#d92d20] hover:bg-[#b42318]"
                 }`}
               >
                 {docConfirmTooltip.action === "generate_pdf"
                   ? "Generar"
-                  : "Quitar"}
+                  : docConfirmTooltip.action === "send_whatsapp"
+                    ? "Enviar WhatsApp"
+                    : "Quitar"}
               </button>
             </div>
           </div>,

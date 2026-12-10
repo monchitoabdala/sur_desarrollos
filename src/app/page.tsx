@@ -19,11 +19,8 @@ export default function HomePage() {
 
   return (
     <div className="w-full space-y-6">
-      {/* Tendencia del Pool (2/3) + Resumen Percibido / Facturado (1/3) */}
+      {/* Resumen Percibido / Facturado (1/3) + Tendencia del Pool (2/3) */}
       <div className="grid grid-cols-1 items-stretch overflow-hidden rounded-xl border border-[#e4e7ec] bg-white divide-y divide-[#e4e7ec] xl:grid-cols-12 xl:divide-x xl:divide-y-0">
-        <div className="min-w-0 xl:col-span-8">
-          <TendenciaAreaChart embedded />
-        </div>
         <div className="min-w-0 xl:col-span-4">
           <IngresosDonutChart
             embedded
@@ -31,6 +28,9 @@ export default function HomePage() {
             deducciones={deducciones}
             onGuardarInline={guardarResumenInlineMes}
           />
+        </div>
+        <div className="min-w-0 xl:col-span-8">
+          <TendenciaAreaChart embedded />
         </div>
       </div>
 

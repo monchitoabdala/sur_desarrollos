@@ -25,7 +25,10 @@ import {
   notifyHoverOpen,
   useHoverCloseOnOtherOpen,
 } from "@/components/ui/hover-coordinator";
-import { useSurData } from "@/context/SurDataContext";
+import {
+  NuevoInversorInput,
+  useSurData,
+} from "@/context/SurDataContext";
 import {
   EstadoEtapaUnidad,
   MESES_POOL,
@@ -320,18 +323,41 @@ function EstadoEtapaCell({
   );
 }
 
+interface UniqueInvestorOption {
+  nombre: string;
+  email: string;
+  cuit: string;
+  banco: string;
+  cbu: string;
+}
+
 function InversoresCell({
   codigo,
   inversores,
+  porcentajeComprado,
+  totalDeptos,
+  uniqueInvestors,
+  onAddInversor,
 }: {
   codigo: string;
   inversores: InversorUnidadDetalle[];
+  porcentajeComprado: number;
+  totalDeptos: number;
+  uniqueInvestors: UniqueInvestorOption[];
+  onAddInversor: (input: NuevoInversorInput) => void;
 }) {
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
 
   const [open, setOpen] = useState(false);
+  const [adding, setAdding] = useState(false);
+  const [selectedInvestorKey, setSelectedInvestorKey] = useState<string>(
+    () => uniqueInvestors[0]?.nombre ?? "__nuevo__",
+  );
+  const [nuevoNombre, setNuevoNombre] = useState("");
+  const [fraccionInput, setFraccionInput] = useState("50");
+  const [inlineError, setInlineError] = useState<string | null>(null);
   const [position, setPosition] = useState<TooltipPosition>({
     top: 0,
     left: 0,
@@ -352,7 +378,10 @@ function InversoresCell({
     const margin = VIEWPORT_MARGIN / zoom;
 
     const popoverWidth = tooltipRef.current?.offsetWidth ?? TOOLTIP_MIN_WIDTH;
-    const estimatedHeight = Math.max(84, inversores.length * 44 + 44);
+    const estimatedHeight = Math.max(
+      84,
+      inversores.length * 44 + (adding ? 210 : 72),
+    );
     const popoverHeight = tooltipRef.current?.offsetHeight ?? estimatedHeight;
 
     const spaceBelow = viewportHeight - triggerBottom - margin;
@@ -380,13 +409,13 @@ function InversoresCell({
       }
       return { top, left, openUpward };
     });
-  }, [inversores.length]);
+  }, [inversores.length, adding]);
 
   useLayoutEffect(() => {
     if (!open || typeof window === "undefined") return;
     if (!tooltipRef.current) return;
     updatePosition();
-  }, [open, updatePosition]);
+  }, [open, adding, inversores.length, updatePosition]);
 
   const openNow = useCallback(() => {
     notifyHoverOpen(instanceId);
@@ -396,6 +425,8 @@ function InversoresCell({
 
   const closeImmediate = useCallback(() => {
     setOpen(false);
+    setAdding(false);
+    setInlineError(null);
   }, []);
 
   useHoverCloseOnOtherOpen(instanceId, closeImmediate);
@@ -416,6 +447,11 @@ function InversoresCell({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (adding) {
+          setAdding(false);
+          setInlineError(null);
+          return;
+        }
         closeImmediate();
         triggerRef.current?.focus();
       }
@@ -436,16 +472,66 @@ function InversoresCell({
       window.removeEventListener("scroll", handleScrollOrResize, true);
       window.removeEventListener("resize", handleScrollOrResize);
     };
-  }, [open, closeImmediate, updatePosition]);
+  }, [open, adding, closeImmediate, updatePosition]);
 
-  if (inversores.length === 0) {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs text-[#667085]">
-        <Users className="h-3.5 w-3.5 shrink-0 text-[#98a2b3]" />
-        Sin asignar
-      </span>
-    );
-  }
+  const startAdding = () => {
+    const suggested =
+      porcentajeComprado < 100
+        ? Math.min(
+            100,
+            Math.max(1, Math.round((100 - porcentajeComprado) * 10) / 10),
+          )
+        : 50;
+    setSelectedInvestorKey(uniqueInvestors[0]?.nombre ?? "__nuevo__");
+    setNuevoNombre("");
+    setFraccionInput(String(suggested));
+    setInlineError(null);
+    setAdding(true);
+  };
+
+  const parsedFraccion = Number(fraccionInput);
+  const validFraccion =
+    Number.isFinite(parsedFraccion) && parsedFraccion > 0 ? parsedFraccion : 0;
+  const poolPct =
+    (validFraccion / 100) * (100 / Math.max(1, totalDeptos));
+
+  const handleConfirmAdd = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setInlineError(null);
+
+    if (!Number.isFinite(parsedFraccion) || parsedFraccion <= 0 || parsedFraccion > 100) {
+      setInlineError("Ingresá un porcentaje entre 0.1 y 100.");
+      return;
+    }
+
+    const isNew = selectedInvestorKey === "__nuevo__";
+    const existing = isNew
+      ? undefined
+      : uniqueInvestors.find((u) => u.nombre === selectedInvestorKey);
+
+    const nombre = isNew ? nuevoNombre.trim() : (existing?.nombre ?? "");
+    if (!nombre) {
+      setInlineError("Ingresá el nombre del inversor.");
+      return;
+    }
+
+    const fraccionClean = Number(parsedFraccion.toFixed(2));
+    const poolClean = Number(poolPct.toFixed(2));
+
+    onAddInversor({
+      nombre,
+      email: existing?.email,
+      cuit: existing?.cuit ?? "",
+      unidad: `${fraccionClean}% ${codigo}`,
+      porcentaje: poolClean,
+      banco: existing?.banco ?? "",
+      cbu: existing?.cbu ?? "",
+    });
+
+    setAdding(false);
+    setInlineError(null);
+  };
 
   return (
     <div
@@ -468,16 +554,26 @@ function InversoresCell({
         className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus:outline-none ${
           open
             ? "border-[#465fff] bg-[#ecf3ff] text-[#465fff]"
-            : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#d0d5dd] hover:bg-[#f2f4f7]"
+            : inversores.length === 0
+              ? "border-[#e4e7ec] bg-[#f9fafb] font-normal text-[#667085] hover:border-[#d0d5dd] hover:bg-[#f2f4f7]"
+              : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#d0d5dd] hover:bg-[#f2f4f7]"
         }`}
       >
         <Users
-          className={`h-3.5 w-3.5 shrink-0 ${open ? "text-[#465fff]" : "text-[#667085]"}`}
+          className={`h-3.5 w-3.5 shrink-0 ${
+            open
+              ? "text-[#465fff]"
+              : inversores.length === 0
+                ? "text-[#98a2b3]"
+                : "text-[#667085]"
+          }`}
         />
         <span>
-          {inversores.length === 1
-            ? "1 inversor"
-            : `${inversores.length} inversores`}
+          {inversores.length === 0
+            ? "Sin asignar"
+            : inversores.length === 1
+              ? "1 inversor"
+              : `${inversores.length} inversores`}
         </span>
       </button>
 
@@ -486,46 +582,155 @@ function InversoresCell({
         createPortal(
           <div
             ref={tooltipRef}
-            role="tooltip"
+            role="dialog"
+            aria-label={`Inversores de ${codigo}`}
             onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
               top: position.top,
               left: position.left,
               transform: position.openUpward ? "translateY(-100%)" : undefined,
             }}
-            className="z-50 min-w-[240px] max-w-[320px] rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
+            className="z-50 min-w-[260px] max-w-[320px] rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
           >
             <div className="mb-2 flex items-center justify-between border-b border-[#f2f4f7] pb-1.5 text-[11px] font-medium text-[#667085]">
               <span>{codigo}</span>
               <span>
-                {inversores.length === 1
-                  ? "1 titular"
-                  : `${inversores.length} titulares`}
+                {inversores.length === 0
+                  ? "Sin titulares"
+                  : inversores.length === 1
+                    ? "1 titular"
+                    : `${inversores.length} titulares`}
               </span>
             </div>
-            <div className="space-y-1">
-              {inversores.map((inv) => (
-                <Link
-                  key={inv.id}
-                  href={`/inversores/${inv.id}`}
-                  onClick={() => closeImmediate()}
-                  className="group flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-[#f9fafb]"
+
+            {inversores.length > 0 ? (
+              <div className="space-y-1">
+                {inversores.map((inv) => (
+                  <Link
+                    key={inv.id}
+                    href={`/inversores/${inv.id}`}
+                    onClick={() => closeImmediate()}
+                    className="group flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-[#f9fafb]"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[#101828] transition-colors group-hover:text-[#465fff]">
+                        {inv.nombre}
+                      </p>
+                      <p className="text-[11px] text-[#667085]">
+                        {inv.fraccionLabel}
+                      </p>
+                    </div>
+                    <span className="shrink-0 rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-1.5 py-0.5 text-[11px] font-medium text-[#344054] tabular-nums">
+                      {inv.porcentajeUnidadEnPool}% pool
+                    </span>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              !adding && (
+                <p className="px-1 py-1 text-xs text-[#667085]">
+                  Sin inversores asignados.
+                </p>
+              )
+            )}
+
+            {!adding ? (
+              <div className="mt-2 border-t border-[#f2f4f7] pt-2">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startAdding();
+                  }}
+                  className="inline-flex w-full cursor-pointer items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-[#465fff] transition-colors hover:bg-[#ecf3ff]"
                 >
-                  <div className="min-w-0">
-                    <p className="truncate font-medium text-[#101828] transition-colors group-hover:text-[#465fff]">
-                      {inv.nombre}
-                    </p>
-                    <p className="text-[11px] text-[#667085]">
-                      {inv.fraccionLabel}
-                    </p>
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Agregar inversor</span>
+                </button>
+              </div>
+            ) : (
+              <form
+                onSubmit={handleConfirmAdd}
+                className="mt-2 space-y-2 border-t border-[#f2f4f7] pt-2.5"
+              >
+                <div>
+                  <label className="mb-1 block text-[11px] font-medium text-[#344054]">
+                    Inversor
+                  </label>
+                  <select
+                    value={selectedInvestorKey}
+                    onChange={(e) => setSelectedInvestorKey(e.target.value)}
+                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2 py-1.5 text-xs text-[#101828] focus:border-[#465fff] focus:outline-none"
+                  >
+                    {uniqueInvestors.map((inv) => (
+                      <option key={inv.nombre} value={inv.nombre}>
+                        {inv.nombre}
+                      </option>
+                    ))}
+                    <option value="__nuevo__">Nuevo inversor...</option>
+                  </select>
+                </div>
+
+                {selectedInvestorKey === "__nuevo__" && (
+                  <div>
+                    <input
+                      type="text"
+                      placeholder="Nombre completo"
+                      value={nuevoNombre}
+                      onChange={(e) => setNuevoNombre(e.target.value)}
+                      autoFocus
+                      className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2 py-1.5 text-xs text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+                    />
                   </div>
-                  <span className="shrink-0 rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-1.5 py-0.5 text-[11px] font-medium text-[#344054] tabular-nums">
-                    {inv.porcentajeUnidadEnPool}% pool
-                  </span>
-                </Link>
-              ))}
-            </div>
+                )}
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-[11px] font-medium text-[#344054]">
+                      % de la unidad
+                    </label>
+                    <span className="text-[11px] font-medium text-[#465fff] tabular-nums">
+                      {poolPct.toFixed(2)}% pool
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={100}
+                    step="0.1"
+                    value={fraccionInput}
+                    onChange={(e) => setFraccionInput(e.target.value)}
+                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2 py-1.5 text-xs text-[#101828] tabular-nums focus:border-[#465fff] focus:outline-none"
+                  />
+                </div>
+
+                {inlineError && (
+                  <p className="text-[11px] text-[#d92d20]">{inlineError}</p>
+                )}
+
+                <div className="flex items-center justify-end gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAdding(false);
+                      setInlineError(null);
+                    }}
+                    className="cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="cursor-pointer rounded-lg bg-[#465fff] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3641f5]"
+                  >
+                    Agregar
+                  </button>
+                </div>
+              </form>
+            )}
           </div>,
           document.body,
         )}
@@ -542,6 +747,7 @@ export default function UnidadesPage() {
     reservasMes,
     getUnidadDetalle,
     agregarUnidad,
+    agregarInversor,
     cambiarEstadoUnidad,
   } = useSurData();
 
@@ -633,6 +839,33 @@ export default function UnidadesPage() {
 
   const mesLabel =
     MESES_POOL.find((m) => m.id === selectedMes)?.label ?? selectedMes;
+
+  const uniqueInvestors = useMemo<UniqueInvestorOption[]>(() => {
+    const map = new Map<string, UniqueInvestorOption>();
+    for (const inv of inversores) {
+      const key = inv.nombre.trim().toLowerCase();
+      if (!key || map.has(key)) continue;
+      map.set(key, {
+        nombre: inv.nombre.trim(),
+        email: inv.email,
+        cuit: inv.cuit,
+        banco: inv.banco,
+        cbu: inv.cbu,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, "es"),
+    );
+  }, [inversores]);
+
+  const handleAddInversorToUnidad = useCallback(
+    (codigo: string, input: NuevoInversorInput) => {
+      agregarInversor(input);
+      setToastMsg(`Inversor agregado a la unidad ${codigo}.`);
+      setTimeout(() => setToastMsg(null), 3500);
+    },
+    [agregarInversor],
+  );
 
   const unidades = useMemo<UnidadRow[]>(() => {
     return desarrolloActual.deptos.map((depto) => {
@@ -809,6 +1042,12 @@ export default function UnidadesPage() {
         <InversoresCell
           codigo={row.codigo}
           inversores={row.inversoresVinculados}
+          porcentajeComprado={row.porcentajeComprado}
+          totalDeptos={desarrolloActual.deptos.length}
+          uniqueInvestors={uniqueInvestors}
+          onAddInversor={(input) =>
+            handleAddInversorToUnidad(row.codigo, input)
+          }
         />
       ),
     },

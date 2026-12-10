@@ -3,7 +3,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
 import {
-  ArrowLeft,
   CalendarClock,
   Check,
   ChevronDown,
@@ -32,6 +31,9 @@ export interface AutomatizacionesConfig {
     enabled: boolean;
     canal: string;
   };
+  autoPagoPorComprobante: {
+    enabled: boolean;
+  };
 }
 
 export const DEFAULT_AUTOMATIZACIONES_CONFIG: AutomatizacionesConfig = {
@@ -49,6 +51,9 @@ export const DEFAULT_AUTOMATIZACIONES_CONFIG: AutomatizacionesConfig = {
   avisoPago: {
     enabled: false,
     canal: "Email y Portal Inversor",
+  },
+  autoPagoPorComprobante: {
+    enabled: true,
   },
 };
 
@@ -541,6 +546,30 @@ function CreatableSearchSelect({
   );
 }
 
+function TemplatePreviewButton({
+  active,
+  onClick,
+}: {
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+        active
+          ? "bg-[#ecf3ff] text-[#3641f5]"
+          : "text-[#465fff] hover:bg-[#f2f4f7] hover:text-[#3641f5]"
+      }`}
+    >
+      <Mail className="h-3.5 w-3.5" />
+      <span>Ver plantilla</span>
+    </button>
+  );
+}
+
 interface RuleSwitchProps {
   checked: boolean;
   label: string;
@@ -651,8 +680,13 @@ function AutomatizacionesModalDialog({
   onClose,
   onSave,
 }: AutomatizacionesModalDialogProps) {
-  const [draft, setDraft] =
-    React.useState<AutomatizacionesConfig>(initialConfig);
+  const [draft, setDraft] = React.useState<AutomatizacionesConfig>(() => ({
+    ...DEFAULT_AUTOMATIZACIONES_CONFIG,
+    ...initialConfig,
+    autoPagoPorComprobante:
+      initialConfig.autoPagoPorComprobante ??
+      DEFAULT_AUTOMATIZACIONES_CONFIG.autoPagoPorComprobante,
+  }));
   const [activeTemplate, setActiveTemplate] =
     React.useState<TemplateKey | null>(null);
   const [templateMode, setTemplateMode] =
@@ -743,7 +777,8 @@ function AutomatizacionesModalDialog({
   const activas =
     Number(draft.envioReportes.enabled) +
     Number(draft.recordatorioCobro.enabled) +
-    Number(draft.avisoPago.enabled);
+    Number(draft.avisoPago.enabled) +
+    Number(draft.autoPagoPorComprobante.enabled);
 
   const handleFrecuenciaChange = (nextFrecuencia: string) => {
     setDraft((prev) => {
@@ -817,8 +852,8 @@ function AutomatizacionesModalDialog({
     [draft],
   );
 
-  const openTemplate = (key: TemplateKey) => {
-    setActiveTemplate(key);
+  const toggleTemplate = (key: TemplateKey) => {
+    setActiveTemplate((prev) => (prev === key ? null : key));
     setTemplateMode("preview");
   };
 
@@ -890,9 +925,9 @@ function AutomatizacionesModalDialog({
         DEFAULT_EMAIL_TEMPLATES[activeTemplate].body
     : true;
 
-  const handleSaveTemplatesAndBack = () => {
+  const handleSaveTemplatesAndPreview = () => {
     onSaveTemplates(templateDraft);
-    setActiveTemplate(null);
+    setTemplateMode("preview");
   };
 
   const handleSaveAll = () => {
@@ -911,110 +946,412 @@ function AutomatizacionesModalDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#101828]/50 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#101828]/50 p-4"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="automatizaciones-modal-title"
-        className={`w-full rounded-2xl border border-[#e4e7ec] bg-white shadow-theme-lg transition-[max-width] duration-150 ${
-          activeTemplate ? "max-w-[560px]" : "max-w-[540px]"
+        className={`flex w-full flex-col items-center justify-center gap-4 md:flex-row md:items-start ${
+          activeTemplate ? "max-w-5xl" : "max-w-lg"
         }`}
-        onClick={(e) => e.stopPropagation()}
       >
-        {activeTemplate && activeMeta && activeContent ? (
-          <>
-            {/* Cabecera vista Plantilla */}
+        {/* Tarjeta principal: Automatizaciones del Pool */}
+        <div
+          className="w-full max-w-lg rounded-2xl border border-[#e4e7ec] bg-white shadow-theme-lg"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between border-b border-[#eaecf0] px-5 py-4">
+            <div>
+              <h2
+                id="automatizaciones-modal-title"
+                className="font-heading text-base font-medium text-[#101828]"
+              >
+                Automatizaciones del Pool
+              </h2>
+              <p className="text-xs text-[#667085]">{desarrolloNombre}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
+              aria-label="Cerrar modal"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-[#eaecf0] px-5">
+            {/* Regla 1: Envío de reportes a inversores */}
+            <div className="py-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-medium text-[#101828]">
+                    Envío de reportes a inversores
+                  </p>
+                  <InfoTooltip
+                    label="Información sobre envío de reportes a inversores"
+                    text="Prepara y envía el resumen del período a los inversores según la frecuencia y fecha programadas."
+                  />
+                </div>
+                <RuleSwitch
+                  checked={draft.envioReportes.enabled}
+                  label="Activar envío de reportes a inversores"
+                  onToggle={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      envioReportes: {
+                        ...prev.envioReportes,
+                        enabled: !prev.envioReportes.enabled,
+                      },
+                    }))
+                  }
+                />
+              </div>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  draft.envioReportes.enabled
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                    <CreatableSearchSelect
+                      id="auto-reporte-frecuencia"
+                      label="Frecuencia"
+                      value={draft.envioReportes.frecuencia}
+                      options={frecuenciaOptions}
+                      onChange={handleFrecuenciaChange}
+                      onCreateOption={(val) =>
+                        onAddCustomOption("frecuencias", val)
+                      }
+                    />
+                    <CreatableSearchSelect
+                      id="auto-reporte-cuando"
+                      label="Cuándo enviar"
+                      value={draft.envioReportes.cuandoEnviar}
+                      options={cuandoEnviarOptions}
+                      onChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          envioReportes: {
+                            ...prev.envioReportes,
+                            cuandoEnviar: val,
+                          },
+                        }))
+                      }
+                      onCreateOption={(val) =>
+                        onAddCustomOption("cuandoEnviar", val)
+                      }
+                    />
+                    <CreatableSearchSelect
+                      id="auto-reporte-horario"
+                      label="Horario"
+                      value={draft.envioReportes.horario}
+                      options={horarioOptions}
+                      onChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          envioReportes: {
+                            ...prev.envioReportes,
+                            horario: val,
+                          },
+                        }))
+                      }
+                      onCreateOption={(val) =>
+                        onAddCustomOption("horarios", val)
+                      }
+                    />
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[#667085]">
+                      <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#98a2b3]" />
+                      <span className="truncate">
+                        Programación: {draft.envioReportes.frecuencia} ·{" "}
+                        {draft.envioReportes.cuandoEnviar} ·{" "}
+                        {draft.envioReportes.horario}
+                      </span>
+                    </div>
+                    <TemplatePreviewButton
+                      active={activeTemplate === "reporte"}
+                      onClick={() => toggleTemplate("reporte")}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Regla 2: Recordatorio de cobro a operadoras */}
+            <div className="py-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-medium text-[#101828]">
+                    Recordatorio de cobro a operadoras
+                  </p>
+                  <InfoTooltip
+                    label="Información sobre recordatorio de cobro a operadoras"
+                    text="Envía un recordatorio automático por facturas corporativas pendientes una vez vencido el plazo."
+                  />
+                </div>
+                <RuleSwitch
+                  checked={draft.recordatorioCobro.enabled}
+                  label="Activar recordatorio de cobro a operadoras"
+                  onToggle={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      recordatorioCobro: {
+                        ...prev.recordatorioCobro,
+                        enabled: !prev.recordatorioCobro.enabled,
+                      },
+                    }))
+                  }
+                />
+              </div>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  draft.recordatorioCobro.enabled
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <CreatableSearchSelect
+                      id="auto-cobro-plazo"
+                      label="Plazo"
+                      value={draft.recordatorioCobro.plazo}
+                      options={plazoOptions}
+                      onChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          recordatorioCobro: {
+                            ...prev.recordatorioCobro,
+                            plazo: val,
+                          },
+                        }))
+                      }
+                      onCreateOption={(val) =>
+                        onAddCustomOption("plazos", val)
+                      }
+                    />
+                    <CreatableSearchSelect
+                      id="auto-cobro-reiteracion"
+                      label="Reiteración"
+                      value={draft.recordatorioCobro.reiteracion}
+                      options={reiteracionOptions}
+                      onChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          recordatorioCobro: {
+                            ...prev.recordatorioCobro,
+                            reiteracion: val,
+                          },
+                        }))
+                      }
+                      onCreateOption={(val) =>
+                        onAddCustomOption("reiteraciones", val)
+                      }
+                    />
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-end">
+                    <TemplatePreviewButton
+                      active={activeTemplate === "recordatorio"}
+                      onClick={() => toggleTemplate("recordatorio")}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Regla 3: Aviso al inversor al registrar pago */}
+            <div className="py-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-medium text-[#101828]">
+                    Aviso al inversor al registrar pago
+                  </p>
+                  <InfoTooltip
+                    label="Información sobre aviso al inversor al registrar pago"
+                    text="Comparte el código de transacción y comprobante apenas se marca la transferencia como Pagado."
+                  />
+                </div>
+                <RuleSwitch
+                  checked={draft.avisoPago.enabled}
+                  label="Activar aviso al inversor al registrar pago"
+                  onToggle={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      avisoPago: {
+                        ...prev.avisoPago,
+                        enabled: !prev.avisoPago.enabled,
+                      },
+                    }))
+                  }
+                />
+              </div>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  draft.avisoPago.enabled
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <div className="mt-3 max-w-xs">
+                    <CreatableSearchSelect
+                      id="auto-aviso-canal"
+                      label="Canal"
+                      value={draft.avisoPago.canal}
+                      options={canalOptions}
+                      onChange={(val) =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          avisoPago: {
+                            ...prev.avisoPago,
+                            canal: val,
+                          },
+                        }))
+                      }
+                      onCreateOption={(val) =>
+                        onAddCustomOption("canales", val)
+                      }
+                    />
+                  </div>
+                  <div className="mt-2.5 flex items-center justify-end">
+                    <TemplatePreviewButton
+                      active={activeTemplate === "pago"}
+                      onClick={() => toggleTemplate("pago")}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Regla 4: Marcar pago al adjuntar comprobante */}
+            <div className="py-4">
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5">
+                  <p className="text-sm font-medium text-[#101828]">
+                    Marcar pago al adjuntar comprobante
+                  </p>
+                  <InfoTooltip
+                    label="Información sobre marcar pago al adjuntar comprobante"
+                    text="Cuando se adjunta un comprobante de pago a un inversor pendiente, su estado de pago pasa automáticamente a Pagado."
+                  />
+                </div>
+                <RuleSwitch
+                  checked={draft.autoPagoPorComprobante.enabled}
+                  label="Activar marcar pago al adjuntar comprobante"
+                  onToggle={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      autoPagoPorComprobante: {
+                        enabled: !prev.autoPagoPorComprobante.enabled,
+                      },
+                    }))
+                  }
+                />
+              </div>
+
+              <div
+                className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                  draft.autoPagoPorComprobante.enabled
+                    ? "grid-rows-[1fr] opacity-100"
+                    : "grid-rows-[0fr] opacity-0"
+                }`}
+              >
+                <div className="overflow-hidden">
+                  <p className="mt-2 text-[11px] text-[#667085]">
+                    Al subir un comprobante en Documentos, el estado pasa a Pagado.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-[#eaecf0] px-5 py-3.5">
+            <span className="text-xs text-[#667085]">
+              {activas} de 4 reglas activas
+            </span>
+            <div className="flex items-center gap-2">
+              <ActionButton variant="outline" size="sm" onClick={onClose}>
+                Cancelar
+              </ActionButton>
+              <ActionButton
+                variant="primary"
+                size="sm"
+                onClick={handleSaveAll}
+              >
+                Guardar
+              </ActionButton>
+            </div>
+          </div>
+        </div>
+
+        {/* Tarjeta derecha: Vista previa de plantilla */}
+        {activeTemplate && activeMeta && activeContent && (
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#e4e7ec] bg-white shadow-theme-lg"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Cabecera */}
             <div className="flex items-center justify-between border-b border-[#eaecf0] px-5 py-3.5">
-              <div className="flex items-center gap-2.5">
+              <div>
+                <h3 className="font-heading text-sm font-medium text-[#101828]">
+                  {activeMeta.tabLabel}
+                </h3>
+                <p className="text-[11px] text-[#667085]">
+                  Vista previa de plantilla
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="inline-flex rounded-lg border border-[#e4e7ec] bg-white p-0.5">
+                  <button
+                    type="button"
+                    aria-pressed={templateMode === "preview"}
+                    onClick={() => setTemplateMode("preview")}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                      templateMode === "preview"
+                        ? "bg-[#f2f4f7] text-[#101828]"
+                        : "text-[#667085] hover:text-[#101828]"
+                    }`}
+                  >
+                    Vista previa
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={templateMode === "edit"}
+                    onClick={() => setTemplateMode("edit")}
+                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                      templateMode === "edit"
+                        ? "bg-[#f2f4f7] text-[#101828]"
+                        : "text-[#667085] hover:text-[#101828]"
+                    }`}
+                  >
+                    Editar
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={() => setActiveTemplate(null)}
-                  className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-[#475467] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
+                  className="rounded-lg p-1.5 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
+                  aria-label="Cerrar vista previa de plantilla"
                 >
-                  <ArrowLeft className="h-3.5 w-3.5" />
-                  <span>Volver</span>
-                </button>
-                <span className="h-4 w-px bg-[#eaecf0]" aria-hidden="true" />
-                <h2
-                  id="automatizaciones-modal-title"
-                  className="font-heading text-sm font-medium text-[#101828]"
-                >
-                  Plantilla de email
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-1.5 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
-                aria-label="Cerrar modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            {/* Barra de tabs y segmented control */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#eaecf0] bg-[#fcfcfd] px-5 py-2.5">
-              <div
-                role="tablist"
-                aria-label="Plantillas de automatización"
-                className="flex flex-wrap items-center gap-1"
-              >
-                {TEMPLATE_TABS.map((key) => {
-                  const isActive = activeTemplate === key;
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveTemplate(key)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                        isActive
-                          ? "bg-[#101828] text-white"
-                          : "text-[#475467] hover:bg-[#f2f4f7] hover:text-[#101828]"
-                      }`}
-                    >
-                      {TEMPLATE_META[key].tabLabel}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="inline-flex rounded-lg border border-[#e4e7ec] bg-white p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={templateMode === "preview"}
-                  onClick={() => setTemplateMode("preview")}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    templateMode === "preview"
-                      ? "bg-[#f2f4f7] text-[#101828]"
-                      : "text-[#667085] hover:text-[#101828]"
-                  }`}
-                >
-                  Vista previa
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={templateMode === "edit"}
-                  onClick={() => setTemplateMode("edit")}
-                  className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    templateMode === "edit"
-                      ? "bg-[#f2f4f7] text-[#101828]"
-                      : "text-[#667085] hover:text-[#101828]"
-                  }`}
-                >
-                  Editar
+                  <X className="h-4 w-4" />
                 </button>
               </div>
             </div>
 
-            {/* Contenido vista Plantilla */}
-            <div className="max-h-[65vh] overflow-y-auto px-5 py-4">
+            {/* Contenido */}
+            <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
               {templateMode === "preview" ? (
-                <div className="overflow-hidden rounded-xl border border-[#e4e7ec] bg-white">
-                  <div className="space-y-1 border-b border-[#eaecf0] bg-[#f9fafb] px-4 py-2.5 text-xs">
+                <div className="space-y-4">
+                  <div className="space-y-1.5 border-b border-[#eaecf0] pb-3.5 text-xs">
                     <div className="flex gap-2">
                       <span className="w-12 shrink-0 text-[#667085]">De</span>
                       <span className="truncate text-[#344054]">
@@ -1037,36 +1374,33 @@ function AutomatizacionesModalDialog({
                     </div>
                   </div>
 
-                  <div className="space-y-4 px-4 py-4">
-                    <div className="whitespace-pre-line text-xs leading-relaxed text-[#344054]">
-                      {renderedBody}
-                    </div>
-
-                    <div className="rounded-lg border border-[#eaecf0] bg-[#fcfcfd] px-3.5 py-2.5">
-                      <div className="grid grid-cols-2 gap-x-4 gap-y-2">
-                        {summaryRowsByTemplate[activeTemplate].map((row) => (
-                          <div key={row.label} className="min-w-0">
-                            <p className="text-[11px] text-[#667085]">
-                              {row.label}
-                            </p>
-                            <p className="truncate text-xs font-medium text-[#101828] tabular-nums">
-                              {row.value}
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="pt-0.5">
-                      <span className="inline-flex select-none items-center rounded-lg border border-[#101828] bg-[#101828] px-3 py-1.5 text-xs font-medium text-white">
-                        {activeMeta.ctaLabel}
-                      </span>
-                    </div>
-
-                    <p className="border-t border-[#f2f4f7] pt-3 text-[11px] text-[#98a2b3]">
-                      Sur Desarrollos · {desarrolloNombre}
-                    </p>
+                  <div className="whitespace-pre-line text-xs leading-relaxed text-[#344054]">
+                    {renderedBody}
                   </div>
+
+                  <div className="divide-y divide-[#f2f4f7] border-y border-[#eaecf0]">
+                    {summaryRowsByTemplate[activeTemplate].map((row) => (
+                      <div
+                        key={row.label}
+                        className="flex items-center justify-between gap-4 py-2 text-xs"
+                      >
+                        <span className="text-[#667085]">{row.label}</span>
+                        <span className="text-right font-medium text-[#101828] tabular-nums">
+                          {row.value}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="pt-0.5">
+                    <span className="inline-flex select-none items-center rounded-lg border border-[#101828] bg-[#101828] px-3 py-1.5 text-xs font-medium text-white">
+                      {activeMeta.ctaLabel}
+                    </span>
+                  </div>
+
+                  <p className="border-t border-[#f2f4f7] pt-3 text-[11px] text-[#98a2b3]">
+                    Sur Desarrollos · {desarrolloNombre}
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-3.5">
@@ -1139,331 +1473,20 @@ function AutomatizacionesModalDialog({
                       <span>Restaurar</span>
                     </button>
                   </div>
+
+                  <div className="flex justify-end border-t border-[#eaecf0] pt-3">
+                    <ActionButton
+                      variant="primary"
+                      size="sm"
+                      onClick={handleSaveTemplatesAndPreview}
+                    >
+                      {isTemplateDirty ? "Guardar plantilla" : "Listo"}
+                    </ActionButton>
+                  </div>
                 </div>
               )}
             </div>
-
-            {/* Pie vista Plantilla */}
-            <div className="flex items-center justify-between border-t border-[#eaecf0] px-5 py-3.5">
-              <ActionButton
-                variant="outline"
-                size="sm"
-                onClick={() => setActiveTemplate(null)}
-              >
-                Volver a reglas
-              </ActionButton>
-              <ActionButton
-                variant="primary"
-                size="sm"
-                onClick={handleSaveTemplatesAndBack}
-              >
-                {isTemplateDirty ? "Guardar plantilla" : "Listo"}
-              </ActionButton>
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center justify-between border-b border-[#eaecf0] px-5 py-4">
-              <div>
-                <h2
-                  id="automatizaciones-modal-title"
-                  className="font-heading text-base font-medium text-[#101828]"
-                >
-                  Automatizaciones del Pool
-                </h2>
-                <p className="text-xs text-[#667085]">{desarrolloNombre}</p>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="rounded-lg p-1.5 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
-                aria-label="Cerrar modal"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="divide-y divide-[#eaecf0] px-5">
-              {/* Regla 1: Envío de reportes a inversores */}
-              <div className="py-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-medium text-[#101828]">
-                      Envío de reportes a inversores
-                    </p>
-                    <InfoTooltip
-                      label="Información sobre envío de reportes a inversores"
-                      text="Prepara y envía el resumen del período a los inversores según la frecuencia y fecha programadas."
-                    />
-                  </div>
-                  <RuleSwitch
-                    checked={draft.envioReportes.enabled}
-                    label="Activar envío de reportes a inversores"
-                    onToggle={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        envioReportes: {
-                          ...prev.envioReportes,
-                          enabled: !prev.envioReportes.enabled,
-                        },
-                      }))
-                    }
-                  />
-                </div>
-
-                <div
-                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                    draft.envioReportes.enabled
-                      ? "grid-rows-[1fr] opacity-100"
-                      : "grid-rows-[0fr] opacity-0"
-                  }`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      <CreatableSearchSelect
-                        id="auto-reporte-frecuencia"
-                        label="Frecuencia"
-                        value={draft.envioReportes.frecuencia}
-                        options={frecuenciaOptions}
-                        onChange={handleFrecuenciaChange}
-                        onCreateOption={(val) =>
-                          onAddCustomOption("frecuencias", val)
-                        }
-                      />
-                      <CreatableSearchSelect
-                        id="auto-reporte-cuando"
-                        label="Cuándo enviar"
-                        value={draft.envioReportes.cuandoEnviar}
-                        options={cuandoEnviarOptions}
-                        onChange={(val) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            envioReportes: {
-                              ...prev.envioReportes,
-                              cuandoEnviar: val,
-                            },
-                          }))
-                        }
-                        onCreateOption={(val) =>
-                          onAddCustomOption("cuandoEnviar", val)
-                        }
-                      />
-                      <CreatableSearchSelect
-                        id="auto-reporte-horario"
-                        label="Horario"
-                        value={draft.envioReportes.horario}
-                        options={horarioOptions}
-                        onChange={(val) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            envioReportes: {
-                              ...prev.envioReportes,
-                              horario: val,
-                            },
-                          }))
-                        }
-                        onCreateOption={(val) =>
-                          onAddCustomOption("horarios", val)
-                        }
-                      />
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[#667085]">
-                        <CalendarClock className="h-3.5 w-3.5 shrink-0 text-[#98a2b3]" />
-                        <span className="truncate">
-                          Programación: {draft.envioReportes.frecuencia} ·{" "}
-                          {draft.envioReportes.cuandoEnviar} ·{" "}
-                          {draft.envioReportes.horario}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => openTemplate("reporte")}
-                        className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[#465fff] transition-colors hover:text-[#3641f5]"
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        <span>Ver plantilla</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Regla 2: Recordatorio de cobro a operadoras */}
-              <div className="py-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-medium text-[#101828]">
-                      Recordatorio de cobro a operadoras
-                    </p>
-                    <InfoTooltip
-                      label="Información sobre recordatorio de cobro a operadoras"
-                      text="Envía un recordatorio automático por facturas corporativas pendientes una vez vencido el plazo."
-                    />
-                  </div>
-                  <RuleSwitch
-                    checked={draft.recordatorioCobro.enabled}
-                    label="Activar recordatorio de cobro a operadoras"
-                    onToggle={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        recordatorioCobro: {
-                          ...prev.recordatorioCobro,
-                          enabled: !prev.recordatorioCobro.enabled,
-                        },
-                      }))
-                    }
-                  />
-                </div>
-
-                <div
-                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                    draft.recordatorioCobro.enabled
-                      ? "grid-rows-[1fr] opacity-100"
-                      : "grid-rows-[0fr] opacity-0"
-                  }`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                      <CreatableSearchSelect
-                        id="auto-cobro-plazo"
-                        label="Plazo"
-                        value={draft.recordatorioCobro.plazo}
-                        options={plazoOptions}
-                        onChange={(val) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            recordatorioCobro: {
-                              ...prev.recordatorioCobro,
-                              plazo: val,
-                            },
-                          }))
-                        }
-                        onCreateOption={(val) =>
-                          onAddCustomOption("plazos", val)
-                        }
-                      />
-                      <CreatableSearchSelect
-                        id="auto-cobro-reiteracion"
-                        label="Reiteración"
-                        value={draft.recordatorioCobro.reiteracion}
-                        options={reiteracionOptions}
-                        onChange={(val) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            recordatorioCobro: {
-                              ...prev.recordatorioCobro,
-                              reiteracion: val,
-                            },
-                          }))
-                        }
-                        onCreateOption={(val) =>
-                          onAddCustomOption("reiteraciones", val)
-                        }
-                      />
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-end">
-                      <button
-                        type="button"
-                        onClick={() => openTemplate("recordatorio")}
-                        className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[#465fff] transition-colors hover:text-[#3641f5]"
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        <span>Ver plantilla</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Regla 3: Aviso al inversor al registrar pago */}
-              <div className="py-4">
-                <div className="flex items-center justify-between gap-4">
-                  <div className="flex items-center gap-1.5">
-                    <p className="text-sm font-medium text-[#101828]">
-                      Aviso al inversor al registrar pago
-                    </p>
-                    <InfoTooltip
-                      label="Información sobre aviso al inversor al registrar pago"
-                      text="Comparte el código de transacción y comprobante apenas se marca la transferencia como Pagado."
-                    />
-                  </div>
-                  <RuleSwitch
-                    checked={draft.avisoPago.enabled}
-                    label="Activar aviso al inversor al registrar pago"
-                    onToggle={() =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        avisoPago: {
-                          ...prev.avisoPago,
-                          enabled: !prev.avisoPago.enabled,
-                        },
-                      }))
-                    }
-                  />
-                </div>
-
-                <div
-                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                    draft.avisoPago.enabled
-                      ? "grid-rows-[1fr] opacity-100"
-                      : "grid-rows-[0fr] opacity-0"
-                  }`}
-                >
-                  <div className="overflow-hidden">
-                    <div className="mt-3 max-w-xs">
-                      <CreatableSearchSelect
-                        id="auto-aviso-canal"
-                        label="Canal"
-                        value={draft.avisoPago.canal}
-                        options={canalOptions}
-                        onChange={(val) =>
-                          setDraft((prev) => ({
-                            ...prev,
-                            avisoPago: {
-                              ...prev.avisoPago,
-                              canal: val,
-                            },
-                          }))
-                        }
-                        onCreateOption={(val) =>
-                          onAddCustomOption("canales", val)
-                        }
-                      />
-                    </div>
-                    <div className="mt-2.5 flex items-center justify-end">
-                      <button
-                        type="button"
-                        onClick={() => openTemplate("pago")}
-                        className="inline-flex shrink-0 items-center gap-1.5 text-xs font-medium text-[#465fff] transition-colors hover:text-[#3641f5]"
-                      >
-                        <Mail className="h-3.5 w-3.5" />
-                        <span>Ver plantilla</span>
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between border-t border-[#eaecf0] px-5 py-3.5">
-              <span className="text-xs text-[#667085]">
-                {activas} de 3 reglas activas
-              </span>
-              <div className="flex items-center gap-2">
-                <ActionButton variant="outline" size="sm" onClick={onClose}>
-                  Cancelar
-                </ActionButton>
-                <ActionButton
-                  variant="primary"
-                  size="sm"
-                  onClick={handleSaveAll}
-                >
-                  Guardar
-                </ActionButton>
-              </div>
-            </div>
-          </>
+          </div>
         )}
       </div>
     </div>
