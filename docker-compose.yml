@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sur_desarrollos_db
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: sur_desarrollos
+      POSTGRES_USER: sur_admin
+      POSTGRES_PASSWORD: sur_local_dev_pw
+    volumes:
+      - sur_desarrollos_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sur_admin -d sur_desarrollos"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  sur_desarrollos_pgdata:

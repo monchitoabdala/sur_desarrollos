@@ -1,0 +1,38 @@
+{
+  "name": "sur-desarrollos",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "db:push": "drizzle-kit push --force",
+    "db:seed": "tsx src/db/seed.ts"
+  },
+  "dependencies": {
+    "@tailwindcss/postcss": "^4.1.17",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "jspdf": "^4.2.1",
+    "lucide-react": "^0.511.0",
+    "next": "^16.1.6",
+    "nodemailer": "^10.6.6",
+    "pg": "^8.23.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "drizzle-kit": "^0.31.11",
+    "eslint": "^9.26.0",
+    "eslint-config-next": "^16.1.6",
+    "tailwindcss": "^4.1.17",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3"
+  }
+}
