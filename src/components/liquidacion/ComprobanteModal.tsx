@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Image from "next/image";
 import {
   CheckCircle2,
@@ -14,7 +14,14 @@ import {
   InversorPool,
   PagoInversorMes,
 } from "@/data/sur-mock";
-import { ResumenPoolMes } from "@/context/SurDataContext";
+import {
+  calcularMontoGastoMes,
+  gastoAplicaEnMes,
+  getAlicuotaKey,
+  ResumenPoolMes,
+  useSurData,
+} from "@/context/SurDataContext";
+import type { GastoExtraPdfItem } from "@/lib/generateLiquidacionPdf";
 import { ActionButton, StatusBadge } from "@/components/ui";
 
 export interface ComprobanteModalProps {
@@ -25,6 +32,7 @@ export interface ComprobanteModalProps {
   deducciones: ConfiguracionDeducciones;
   pago: PagoInversorMes;
   montoLiquidar: number;
+  gastosExtraItems?: GastoExtraPdfItem[];
 }
 
 function formatArs(value: number): string {
@@ -39,8 +47,27 @@ export function ComprobanteModal({
   deducciones,
   pago,
   montoLiquidar,
+  gastosExtraItems,
 }: ComprobanteModalProps) {
   const [enviadoMsg, setEnviadoMsg] = useState<string | null>(null);
+  const { gastosExtra } = useSurData();
+
+  const resolvedGastosExtraItems = useMemo<GastoExtraPdfItem[]>(() => {
+    if (gastosExtraItems) return gastosExtraItems;
+    return gastosExtra
+      .filter(
+        (g) =>
+          gastoAplicaEnMes(g, resumen.mes) &&
+          getAlicuotaKey(g) === null &&
+          (g.frecuencia ?? "Unico") === "Unico",
+      )
+      .map((g) => ({
+        concepto: g.concepto,
+        categoria: g.categoria,
+        depto: g.depto,
+        monto: calcularMontoGastoMes(g, resumen.cobradoNeto),
+      }));
+  }, [gastosExtra, gastosExtraItems, resumen.cobradoNeto, resumen.mes]);
 
   if (!open || !inversor) return null;
 
@@ -259,15 +286,44 @@ export function ComprobanteModal({
                     </tr>
                     <tr>
                       <td className="px-4 py-2.5 text-[#344054]">
+                        Gastos Fijos del Pool
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-[#667085]">
+                        Mensual / Recurrente
+                      </td>
+                      <td className="px-4 py-2.5 text-right text-red-600">
+                        ({formatArs(resumen.gastosFijos)})
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="px-4 py-2.5 text-[#344054]">
                         Gastos Extraordinarios del Periodo
                       </td>
                       <td className="px-4 py-2.5 text-right text-[#667085]">
                         Comprobantes adjuntos
                       </td>
                       <td className="px-4 py-2.5 text-right text-red-600">
-                        ({formatArs(resumen.gastosExtraordinarios)})
+                        ({formatArs(resumen.gastosExtraordinariosUnicos)})
                       </td>
                     </tr>
+                    {resolvedGastosExtraItems.map((item, idx) => (
+                      <tr
+                        key={`${item.concepto}-${idx}`}
+                        className="bg-[#fcfcfd]"
+                      >
+                        <td className="py-1.5 pr-4 pl-8 text-xs text-[#667085]">
+                          · {item.concepto}
+                        </td>
+                        <td className="px-4 py-1.5 text-right text-xs text-[#98a2b3]">
+                          {[item.categoria, item.depto]
+                            .filter(Boolean)
+                            .join(" · ") || "Extraordinario"}
+                        </td>
+                        <td className="px-4 py-1.5 text-right text-xs text-red-500">
+                          ({formatArs(item.monto)})
+                        </td>
+                      </tr>
+                    ))}
                     <tr className="bg-[#f9fafb]">
                       <td className="px-4 py-3 font-semibold text-[#101828]">
                         Total Distribuible del Pool (100%)

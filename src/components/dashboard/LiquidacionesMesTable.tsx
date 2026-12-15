@@ -51,8 +51,14 @@ import {
   EstadoPagoInversor,
   InversorLiquidacion,
   MesPool,
+  PreferenciaNotificacion,
 } from "@/data/sur-mock";
-import { ResumenPoolMes, useSurData } from "@/context/SurDataContext";
+import {
+  calcularMontoGastoMes,
+  getAlicuotaKey,
+  ResumenPoolMes,
+  useSurData,
+} from "@/context/SurDataContext";
 import { buildLiquidacionPdf } from "@/lib/generateLiquidacionPdf";
 import { useDragSelect } from "@/hooks/useDragSelect";
 import {
@@ -86,16 +92,29 @@ const STORAGE_KEY = "sur_liquidaciones_col_order_v3";
 
 const COLUMN_META: Record<
   ColumnId,
-  { label: string; alignRight?: boolean; nowrap?: boolean }
+  {
+    label: string;
+    alignRight?: boolean;
+    nowrap?: boolean;
+    widthClass?: string;
+  }
 > = {
   inversor: { label: "Inversor" },
   participacion: { label: "Participacion" },
   banco: { label: "Datos Bancarios", nowrap: true },
   importe: { label: "Importe a liquidar", nowrap: true },
-  estadoPago: { label: "Estado de pago", nowrap: true },
+  estadoPago: {
+    label: "Estado de pago",
+    nowrap: true,
+    widthClass: "w-[196px] min-w-[196px] max-w-[196px]",
+  },
   liquidacionPdf: { label: "Liquidación", nowrap: true },
   comprobante: { label: "Comprobante", nowrap: true },
-  notificacion: { label: "Notificacion", nowrap: true },
+  notificacion: {
+    label: "Notificacion",
+    nowrap: true,
+    widthClass: "w-[176px] min-w-[176px] max-w-[176px]",
+  },
 };
 
 function isValidColumnOrder(value: unknown): value is ColumnId[] {
@@ -205,9 +224,11 @@ interface InversorAgrupado {
   fechaPago: string | null;
   mailEnviado: boolean;
   fechaMailEnviado: string | null;
+  preferenciaNotificacion: PreferenciaNotificacion;
 }
 
 interface ComprobanteAdjunto {
+  id?: string;
   name: string;
   sizeLabel: string;
   url: string;
@@ -473,6 +494,7 @@ function ParticipacionCell({
     >
       <button
         ref={triggerRef}
+        data-table-portal="true"
         type="button"
         aria-expanded={open}
         aria-label={`Ver participacion de ${nombre}`}
@@ -565,6 +587,303 @@ const ESTADO_PAGO_OPTIONS: {
   { value: "Pendiente", label: "Pendiente", dotClass: "bg-[#f79009]" },
 ];
 
+function EstadoPagoHeaderAction({
+  selectedCount,
+  onSelectEstado,
+}: {
+  selectedCount: number;
+  onSelectEstado: (nuevoEstado: EstadoPagoInversor) => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<TooltipPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    setPosition(
+      computeAnchoredPosition({
+        trigger,
+        menu: popoverRef.current,
+        align: "left",
+        fallbackWidth: 184,
+        estimatedHeight: 112,
+      }),
+    );
+  }, []);
+
+  useClampAnchoredPosition(open, popoverRef, setPosition);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      setOpen(false);
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="relative inline-flex shrink-0"
+      draggable={false}
+      onDragStart={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Cambiar estado de pago de los seleccionados"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Cambiar estado de pago para ${selectedCount} ${selectedCount === 1 ? "inversor seleccionado" : "inversores seleccionados"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            setOpen(false);
+          } else {
+            updatePosition();
+            setOpen(true);
+          }
+        }}
+        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[#465fff] whitespace-nowrap transition-colors hover:bg-[#e0e7ff] focus:outline-none"
+      >
+        <span>{selectedCount}</span>
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Cambiar estado de pago para ${selectedCount} inversores`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-44 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <div className="mb-1 border-b border-[#f2f4f7] px-2.5 py-1 text-[11px] font-medium normal-case tracking-normal text-[#667085]">
+              Cambiar {selectedCount}{" "}
+              {selectedCount === 1 ? "inversor" : "inversores"}
+            </div>
+            <div className="space-y-0.5">
+              {ESTADO_PAGO_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectEstado(option.value);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${option.dotClass}`}
+                  />
+                  <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function NotificacionHeaderAction({
+  selectedCount,
+  onEnviarLiquidacion,
+}: {
+  selectedCount: number;
+  onEnviarLiquidacion: () => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<TooltipPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    setPosition(
+      computeAnchoredPosition({
+        trigger,
+        menu: popoverRef.current,
+        align: "left",
+        fallbackWidth: 212,
+        estimatedHeight: 88,
+      }),
+    );
+  }, []);
+
+  useClampAnchoredPosition(open, popoverRef, setPosition);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      setOpen(false);
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="relative inline-flex shrink-0"
+      draggable={false}
+      onDragStart={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Notificar a los seleccionados"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Enviar notificacion a ${selectedCount} ${selectedCount === 1 ? "inversor seleccionado" : "inversores seleccionados"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            setOpen(false);
+          } else {
+            updatePosition();
+            setOpen(true);
+          }
+        }}
+        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[#465fff] whitespace-nowrap transition-colors hover:bg-[#e0e7ff] focus:outline-none"
+      >
+        <span>{selectedCount}</span>
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Notificar a ${selectedCount} inversores`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-52 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <div className="mb-1 border-b border-[#f2f4f7] px-2.5 py-1 text-[11px] font-medium normal-case tracking-normal text-[#667085]">
+              Notificar {selectedCount}{" "}
+              {selectedCount === 1 ? "inversor" : "inversores"}
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setOpen(false);
+                onEnviarLiquidacion();
+              }}
+              className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+            >
+              <Mail className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+              <span>Enviar mail de liquidación</span>
+            </button>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
 function EstadoPagoQuickSelect({
   estado,
   nombre,
@@ -646,6 +965,7 @@ function EstadoPagoQuickSelect({
     <div className="relative inline-flex" onClick={(e) => e.stopPropagation()}>
       <button
         ref={triggerRef}
+        data-table-portal="true"
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
@@ -728,7 +1048,7 @@ type ComprobanteFilter = "todos" | "con" | "sin";
 type PdfFilter = "todos" | "generado" | "sin_generar";
 type UnidadesFilter = "todas" | "una" | "varias";
 
-type MailType = "liquidacion" | "cobro";
+type MailType = "liquidacion" | "cobro" | "comprobante";
 
 type MailModalTarget =
   | { type: "single"; grupo: InversorAgrupado; mailType?: MailType }
@@ -740,6 +1060,10 @@ type MailModalTarget =
       subtitle?: string;
     }
   | null;
+
+function formatARS(value: number): string {
+  return `$${Math.round(value).toLocaleString("es-AR")}`;
+}
 
 function formatFechaEs(iso: string | null): string | null {
   if (!iso) return null;
@@ -956,6 +1280,7 @@ function ToolbarFiltrosPopover({
     <>
       <button
         ref={triggerRef}
+        data-table-portal="true"
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -1185,6 +1510,7 @@ function ToolbarAccionesMenu({
     <>
       <button
         ref={triggerRef}
+        data-table-portal="true"
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
@@ -1215,6 +1541,7 @@ function ToolbarAccionesMenu({
         createPortal(
           <div
             ref={menuRef}
+            data-table-portal="true"
             role="menu"
             aria-label="Acciones de liquidaciones"
             onMouseEnter={openNow}
@@ -1337,7 +1664,33 @@ export function LiquidacionesMesTable({
   onCambiarEstadoPago,
   onMarcarMailEnviado,
 }: LiquidacionesMesTableProps) {
-  const { desarrolloActual, deducciones } = useSurData();
+  const {
+    desarrolloActual,
+    deducciones,
+    gastosExtraMes,
+    actualizarPreferenciaInversor,
+  } = useSurData();
+
+  const pendienteCobrarMes = Math.max(
+    0,
+    resumenMes.facturadoTotal - resumenMes.cobradoNeto,
+  );
+
+  const gastosExtraItemsMes = useMemo(
+    () =>
+      gastosExtraMes
+        .filter(
+          (g) =>
+            getAlicuotaKey(g) === null && (g.frecuencia ?? "Unico") === "Unico",
+        )
+        .map((g) => ({
+          concepto: g.concepto,
+          categoria: g.categoria,
+          depto: g.depto,
+          monto: calcularMontoGastoMes(g, resumenMes.cobradoNeto),
+        })),
+    [gastosExtraMes, resumenMes.cobradoNeto],
+  );
   const [searchQuery, setSearchQuery] = useState("");
   const [pagoFilter, setPagoFilter] = useState<PagoFilter>("");
   const [notificacionFilter, setNotificacionFilter] =
@@ -1403,7 +1756,9 @@ export function LiquidacionesMesTable({
       unidadesLabel: previewGrupo.unidades.join(", "),
       montoLiquidarTotal: previewGrupo.montoLiquidarTotal,
       estadoPago: previewGrupo.estadoPago,
-      mailType: activeMailType,
+      mailType: activeMailType === "liquidacion" ? "liquidacion" : "cobro",
+      gastosExtraItems: gastosExtraItemsMes,
+      pendienteCobrarMes,
     });
 
     return {
@@ -1417,7 +1772,9 @@ export function LiquidacionesMesTable({
     desarrolloActual.fideicomiso,
     desarrolloActual.nombre,
     desarrolloActual.ubicacion,
+    gastosExtraItemsMes,
     mailModalTarget,
+    pendienteCobrarMes,
     previewGrupo,
     resumenMes,
   ]);
@@ -1612,6 +1969,127 @@ export function LiquidacionesMesTable({
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [docConfirmTooltip]);
+
+  const notificacionCellRefs = useRef<Map<string, HTMLTableCellElement>>(
+    new Map(),
+  );
+  const comprobanteCellRefs = useRef<Map<string, HTMLTableCellElement>>(
+    new Map(),
+  );
+
+  const [postComprobantePrompt, setPostComprobantePrompt] = useState<{
+    key: string;
+    grupo: InversorAgrupado;
+    anchorRect: { top: number; bottom: number; left: number; right: number };
+  } | null>(null);
+  const postComprobantePromptRef = useRef<HTMLDivElement>(null);
+  const [postComprobantePosition, setPostComprobantePosition] =
+    useState<TooltipPosition>({
+      top: 0,
+      left: 0,
+      openUpward: false,
+    });
+
+  useLayoutEffect(() => {
+    if (!postComprobantePrompt || typeof window === "undefined") return;
+    setPostComprobantePosition(
+      computeAnchoredPositionFromRect({
+        rect: postComprobantePrompt.anchorRect,
+        menu: postComprobantePromptRef.current,
+        align: "right",
+        fallbackWidth: 280,
+        estimatedHeight: 112,
+      }),
+    );
+  }, [postComprobantePrompt]);
+
+  useClampAnchoredPosition(
+    Boolean(postComprobantePrompt),
+    postComprobantePromptRef,
+    setPostComprobantePosition,
+  );
+
+  useEffect(() => {
+    if (!postComprobantePrompt) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (postComprobantePromptRef.current?.contains(target)) {
+        return;
+      }
+      setPostComprobantePrompt(null);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPostComprobantePrompt(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [postComprobantePrompt]);
+
+  const [prefPopover, setPrefPopover] = useState<{
+    key: string;
+    grupo: InversorAgrupado;
+    anchorRect: { top: number; bottom: number; left: number; right: number };
+  } | null>(null);
+  const prefPopoverRef = useRef<HTMLDivElement>(null);
+  const [prefPopoverPosition, setPrefPopoverPosition] =
+    useState<TooltipPosition>({
+      top: 0,
+      left: 0,
+      openUpward: false,
+    });
+
+  useLayoutEffect(() => {
+    if (!prefPopover || typeof window === "undefined") return;
+    setPrefPopoverPosition(
+      computeAnchoredPositionFromRect({
+        rect: prefPopover.anchorRect,
+        menu: prefPopoverRef.current,
+        align: "right",
+        fallbackWidth: 184,
+        estimatedHeight: 120,
+      }),
+    );
+  }, [prefPopover]);
+
+  useClampAnchoredPosition(
+    Boolean(prefPopover),
+    prefPopoverRef,
+    setPrefPopoverPosition,
+  );
+
+  useEffect(() => {
+    if (!prefPopover) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (prefPopoverRef.current?.contains(target)) {
+        return;
+      }
+      setPrefPopover(null);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setPrefPopover(null);
+      }
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [prefPopover]);
   const [previewPdf, setPreviewPdf] = useState<{
     nombre: string;
     periodo: string;
@@ -1643,7 +2121,16 @@ export function LiquidacionesMesTable({
     setComprobantesByKey((prev) => {
       const existing = prev[comprobanteKey];
       if (!existing) return prev;
-      URL.revokeObjectURL(existing.url);
+      if (existing.url.startsWith("blob:")) {
+        URL.revokeObjectURL(existing.url);
+      }
+      if (existing.id) {
+        void fetch(`/api/comprobantes/${encodeURIComponent(existing.id)}`, {
+          method: "DELETE",
+        }).catch((err) => {
+          console.error("[LiquidacionesMesTable] Error eliminando comprobante:", err);
+        });
+      }
       const next = { ...prev };
       delete next[comprobanteKey];
       return next;
@@ -1695,6 +2182,8 @@ export function LiquidacionesMesTable({
         montoLiquidarTotal: g.montoLiquidarTotal,
         estadoPago: g.estadoPago,
         mailType: g.estadoPago === "Pagado" ? "cobro" : "liquidacion",
+        gastosExtraItems: gastosExtraItemsMes,
+        pendienteCobrarMes,
       });
       const url = URL.createObjectURL(blob);
       setPreviewPdf({
@@ -1710,7 +2199,9 @@ export function LiquidacionesMesTable({
       desarrolloActual.fideicomiso,
       desarrolloActual.nombre,
       desarrolloActual.ubicacion,
+      gastosExtraItemsMes,
       generatedLiquidacionPdfByKey,
+      pendienteCobrarMes,
       resumenMes,
     ],
   );
@@ -1779,6 +2270,7 @@ export function LiquidacionesMesTable({
           fechaPago: inv.fechaPago,
           mailEnviado: Boolean(inv.mailEnviado),
           fechaMailEnviado: inv.fechaMailEnviado ?? null,
+          preferenciaNotificacion: inv.preferenciaNotificacion ?? "ambos",
         };
         gruposMap.set(key, grupo);
         result.push(grupo);
@@ -1817,8 +2309,124 @@ export function LiquidacionesMesTable({
       }
     }
 
-    return result;
+    return result.filter(
+      (g) => !(g.porcentajeTotal <= 0 && g.unidades.length === 0),
+    );
   }, [inversoresLiquidacion]);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function hydrateAutomatizaciones() {
+      try {
+        const res = await fetch(
+          `/api/automatizaciones?id=${encodeURIComponent(desarrolloActual.id)}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          automatizacion?: { config?: AutomatizacionesConfig } | null;
+        };
+        if (!cancelled && data.ok && data.automatizacion?.config) {
+          setAutoConfig(data.automatizacion.config);
+        }
+      } catch {
+        // Fallback a configuracion por defecto
+      }
+    }
+    void hydrateAutomatizaciones();
+    return () => {
+      cancelled = true;
+    };
+  }, [desarrolloActual.id]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const inversorIdToGrupoKey = new Map<string, string>();
+    for (const g of inversoresAgrupados) {
+      for (const id of g.inversorIds) {
+        inversorIdToGrupoKey.set(id, g.key);
+      }
+    }
+
+    async function hydrateMesPersistence() {
+      try {
+        const [compRes, pagosRes] = await Promise.all([
+          fetch(
+            `/api/comprobantes?desarrolloId=${encodeURIComponent(desarrolloActual.id)}&mes=${encodeURIComponent(resumenMes.mes)}`,
+            { cache: "no-store" },
+          ),
+          fetch(
+            `/api/pagos?desarrolloId=${encodeURIComponent(desarrolloActual.id)}&mes=${encodeURIComponent(resumenMes.mes)}`,
+            { cache: "no-store" },
+          ),
+        ]);
+
+        if (!cancelled && compRes.ok) {
+          const compData = (await compRes.json()) as {
+            ok?: boolean;
+            comprobantes?: Array<{
+              id: string;
+              mes: string;
+              inversorId: string;
+              fileName: string;
+              mimeType: string;
+              sizeLabel: string;
+              url: string;
+            }>;
+          };
+          if (compData.ok && Array.isArray(compData.comprobantes)) {
+            setComprobantesByKey((prev) => {
+              const next = { ...prev };
+              for (const c of compData.comprobantes ?? []) {
+                const gKey = inversorIdToGrupoKey.get(c.inversorId) ?? c.inversorId;
+                const fullKey = `${c.mes}::${gKey}`;
+                next[fullKey] = {
+                  id: c.id,
+                  name: c.fileName,
+                  sizeLabel: c.sizeLabel,
+                  url: c.url,
+                  type: c.mimeType,
+                };
+              }
+              return next;
+            });
+          }
+        }
+
+        if (!cancelled && pagosRes.ok) {
+          const pagosData = (await pagosRes.json()) as {
+            ok?: boolean;
+            pagos?: Array<{
+              mes: string;
+              inversorId: string;
+              whatsappEnviado: boolean;
+              fechaWhatsappEnviado: string | null;
+            }>;
+          };
+          if (pagosData.ok && Array.isArray(pagosData.pagos)) {
+            setWhatsappSentByKey((prev) => {
+              const next = { ...prev };
+              for (const p of pagosData.pagos ?? []) {
+                if (p.whatsappEnviado && p.fechaWhatsappEnviado) {
+                  const gKey = inversorIdToGrupoKey.get(p.inversorId) ?? p.inversorId;
+                  next[`${p.mes}::${gKey}`] = p.fechaWhatsappEnviado;
+                }
+              }
+              return next;
+            });
+          }
+        }
+      } catch {
+        // Fallback silencioso
+      }
+    }
+
+    void hydrateMesPersistence();
+    return () => {
+      cancelled = true;
+    };
+  }, [desarrolloActual.id, resumenMes.mes, inversoresAgrupados]);
 
   const unnotifiedGrupos = useMemo(
     () => inversoresAgrupados.filter((g) => !g.mailEnviado),
@@ -1982,9 +2590,105 @@ export function LiquidacionesMesTable({
     });
   };
 
-  const clearSelection = () => {
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+
+  const clearSelection = useCallback(() => {
     setBulkSelection({ mes: resumenMes.mes, keys: [] });
-  };
+  }, [resumenMes.mes]);
+
+  useEffect(() => {
+    if (
+      selectedGroupKeys.length === 0 ||
+      mailModalTarget !== null ||
+      autoModalOpen
+    ) {
+      return;
+    }
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tableContainerRef.current?.contains(target)) return;
+      const targetElement =
+        target instanceof Element ? target : target.parentElement;
+      if (targetElement?.closest('[data-table-portal="true"], [role="dialog"]')) {
+        return;
+      }
+      clearSelection();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        document.querySelector(
+          '[data-table-portal="true"], [role="dialog"]',
+        )
+      ) {
+        return;
+      }
+      clearSelection();
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [
+    autoModalOpen,
+    clearSelection,
+    mailModalTarget,
+    selectedGroupKeys.length,
+  ]);
+
+  const handleBulkEstadoPagoChange = useCallback(
+    (nuevoEstado: EstadoPagoInversor) => {
+      if (selectedGrupos.length === 0) return;
+      for (const g of selectedGrupos) {
+        for (const id of g.inversorIds) {
+          if (nuevoEstado === "Pagado") {
+            onRegistrarPago(id, undefined, resumenMes.mes);
+          } else {
+            onCambiarEstadoPago(id, "Pendiente");
+          }
+        }
+      }
+      clearSelection();
+      if (nuevoEstado === "Pagado") {
+        showToast(
+          selectedGrupos.length === 1
+            ? `Pago registrado para ${selectedGrupos[0].nombre}`
+            : `Se registró el pago de ${selectedGrupos.length} inversores.`,
+        );
+      } else {
+        showToast(
+          selectedGrupos.length === 1
+            ? `Liquidacion de ${selectedGrupos[0].nombre} marcada como Pendiente`
+            : `Se marcaron ${selectedGrupos.length} inversores como Pendiente.`,
+        );
+      }
+    },
+    [
+      clearSelection,
+      onCambiarEstadoPago,
+      onRegistrarPago,
+      resumenMes.mes,
+      selectedGrupos,
+      showToast,
+    ],
+  );
+
+  const handleBulkEnviarLiquidacion = useCallback(() => {
+    if (selectedGrupos.length === 0) return;
+    openMailModal({
+      type: "batch",
+      mailType: "liquidacion",
+      grupos: selectedGrupos,
+      title: "Enviar mail de liquidación",
+      subtitle: "seleccionados",
+    });
+  }, [openMailModal, selectedGrupos]);
 
   const handleRegistrarPago = useCallback(
     (g: InversorAgrupado) => {
@@ -2016,7 +2720,7 @@ export function LiquidacionesMesTable({
 
       setComprobantesByKey((prev) => {
         const existing = prev[comprobanteKey];
-        if (existing) {
+        if (existing && existing.url.startsWith("blob:")) {
           URL.revokeObjectURL(existing.url);
         }
         return {
@@ -2030,21 +2734,93 @@ export function LiquidacionesMesTable({
         };
       });
 
-      if (autoConfig.autoPagoPorComprobante?.enabled) {
-        const grupo = inversoresAgrupados.find(
-          (g) => `${resumenMes.mes}::${g.key}` === comprobanteKey,
-        );
-        if (grupo && grupo.estadoPago !== "Pagado") {
-          handleRegistrarPago(grupo);
-          showToast(`Comprobante "${file.name}" adjuntado y pago registrado.`);
-          return;
-        }
+      const grupo = inversoresAgrupados.find(
+        (g) => `${resumenMes.mes}::${g.key}` === comprobanteKey,
+      );
+      const targetInversorId = grupo?.id ?? comprobanteKey.split("::")[1] ?? "";
+      if (targetInversorId) {
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("desarrolloId", desarrolloActual.id);
+        formData.append("mes", resumenMes.mes);
+        formData.append("inversorId", targetInversorId);
+
+        void fetch("/api/comprobantes", {
+          method: "POST",
+          body: formData,
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then(
+            (
+              data: {
+                ok?: boolean;
+                comprobante?: {
+                  id: string;
+                  url: string;
+                  fileName: string;
+                  sizeLabel: string;
+                  mimeType: string;
+                };
+              } | null,
+            ) => {
+              if (!data?.ok || !data.comprobante) return;
+              const saved = data.comprobante;
+              setComprobantesByKey((prev) => {
+                const current = prev[comprobanteKey];
+                if (current && current.url.startsWith("blob:")) {
+                  URL.revokeObjectURL(current.url);
+                }
+                return {
+                  ...prev,
+                  [comprobanteKey]: {
+                    id: saved.id,
+                    name: saved.fileName,
+                    sizeLabel: saved.sizeLabel,
+                    url: saved.url,
+                    type: saved.mimeType,
+                  },
+                };
+              });
+            },
+          )
+          .catch((err) => {
+            console.error("[LiquidacionesMesTable] Error subiendo comprobante:", err);
+          });
       }
 
-      showToast(`Comprobante "${file.name}" adjuntado.`);
+      if (
+        autoConfig.autoPagoPorComprobante?.enabled &&
+        grupo &&
+        grupo.estadoPago !== "Pagado"
+      ) {
+        handleRegistrarPago(grupo);
+        showToast(`Comprobante "${file.name}" adjuntado y pago registrado.`);
+      } else {
+        showToast(`Comprobante "${file.name}" adjuntado.`);
+      }
+
+      if (grupo) {
+        const anchorEl =
+          notificacionCellRefs.current.get(comprobanteKey) ??
+          comprobanteCellRefs.current.get(comprobanteKey);
+        if (anchorEl) {
+          const rect = anchorEl.getBoundingClientRect();
+          setPostComprobantePrompt({
+            key: comprobanteKey,
+            grupo,
+            anchorRect: {
+              top: rect.top,
+              bottom: rect.bottom,
+              left: rect.left,
+              right: rect.right,
+            },
+          });
+        }
+      }
     },
     [
       autoConfig.autoPagoPorComprobante?.enabled,
+      desarrolloActual.id,
       handleRegistrarPago,
       inversoresAgrupados,
       resumenMes.mes,
@@ -2156,7 +2932,9 @@ export function LiquidacionesMesTable({
       unidadesLabel: previewGrupo.unidades.join(", "),
       montoLiquidarTotal: previewGrupo.montoLiquidarTotal,
       estadoPago: previewGrupo.estadoPago,
-      mailType: activeMailType,
+      mailType: activeMailType === "liquidacion" ? "liquidacion" : "cobro",
+      gastosExtraItems: gastosExtraItemsMes,
+      pendienteCobrarMes,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2170,7 +2948,9 @@ export function LiquidacionesMesTable({
     desarrolloActual.fideicomiso,
     desarrolloActual.nombre,
     desarrolloActual.ubicacion,
+    gastosExtraItemsMes,
     mailModalTarget,
+    pendienteCobrarMes,
     previewGrupo,
     resumenMes,
     showToast,
@@ -2206,6 +2986,8 @@ export function LiquidacionesMesTable({
           montoLiquidarTotal: g.montoLiquidarTotal,
           estadoPago: g.estadoPago,
           mailType: g.estadoPago === "Pagado" ? "cobro" : "liquidacion",
+          gastosExtraItems: gastosExtraItemsMes,
+          pendienteCobrarMes,
         });
 
         const url = URL.createObjectURL(blob);
@@ -2251,6 +3033,8 @@ export function LiquidacionesMesTable({
       desarrolloActual.fideicomiso,
       desarrolloActual.nombre,
       desarrolloActual.ubicacion,
+      gastosExtraItemsMes,
+      pendienteCobrarMes,
       resumenMes,
       showToast,
     ],
@@ -2266,9 +3050,11 @@ export function LiquidacionesMesTable({
       clearSelection();
       closeMailModal();
       showToast(
-        mailType === "cobro"
-          ? `Confirmación de pago enviada a ${grupo.nombre}${pdfSuffix}`
-          : `Notificación de liquidación enviada a ${grupo.nombre}${pdfSuffix}`,
+        mailType === "comprobante"
+          ? `Comprobante de transferencia enviado a ${grupo.nombre}${pdfSuffix}`
+          : mailType === "cobro"
+            ? `Confirmación de pago enviada a ${grupo.nombre}${pdfSuffix}`
+            : `Notificación de liquidación enviada a ${grupo.nombre}${pdfSuffix}`,
       );
     } else {
       const { grupos } = mailModalTarget;
@@ -2277,9 +3063,11 @@ export function LiquidacionesMesTable({
       clearSelection();
       closeMailModal();
       showToast(
-        mailType === "cobro"
-          ? `Confirmación de pago enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
-          : `Liquidación enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`,
+        mailType === "comprobante"
+          ? `Comprobante enviado a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
+          : mailType === "cobro"
+            ? `Confirmación de pago enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
+            : `Liquidación enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`,
       );
     }
   };
@@ -2297,10 +3085,15 @@ export function LiquidacionesMesTable({
       <section className="overflow-hidden rounded-xl border border-[#e4e7ec] bg-white">
         {/* Header unificado */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#e4e7ec] px-5 py-3.5">
-          <div>
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="font-heading text-base font-semibold text-[#101828]">
               Liquidaciones de {resumenMes.label}
             </h2>
+            {pendienteCobrarMes > 0 && (
+              <span className="inline-flex items-center rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 text-[11px] font-medium text-[#475467]">
+                Pendiente a cobrar: {formatARS(pendienteCobrarMes)} (fuera del percibido)
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2389,7 +3182,7 @@ export function LiquidacionesMesTable({
         </div>
 
         {/* Tabla */}
-        <div className="overflow-x-auto">
+        <div ref={tableContainerRef} className="overflow-x-auto">
           <table
             className={`w-full text-left text-sm ${
               isDragSelecting ? "select-none" : ""
@@ -2464,13 +3257,15 @@ export function LiquidacionesMesTable({
                       className={`group/th cursor-grab px-4 py-3 transition-colors active:cursor-grabbing ${
                         meta.alignRight ? "text-right" : "text-left"
                       } ${meta.nowrap ? "whitespace-nowrap" : ""} ${
+                        meta.widthClass ?? ""
+                      } ${
                         isDragOver
                           ? "bg-[#ecf3ff]/70 ring-1 ring-inset ring-[#465fff]/30"
                           : ""
                       } ${isDragging ? "opacity-50" : ""}`}
                     >
                       <div
-                        className={`relative flex items-center ${
+                        className={`relative flex items-center gap-1.5 ${
                           meta.alignRight ? "justify-end" : "justify-start"
                         }`}
                       >
@@ -2500,6 +3295,20 @@ export function LiquidacionesMesTable({
                             <ArrowUpDown className="h-3 w-3 shrink-0 text-[#98a2b3] opacity-0 transition-opacity group-hover:opacity-100" />
                           )}
                         </button>
+                        {colId === "estadoPago" &&
+                          selectedGroupKeys.length > 0 && (
+                            <EstadoPagoHeaderAction
+                              selectedCount={selectedGroupKeys.length}
+                              onSelectEstado={handleBulkEstadoPagoChange}
+                            />
+                          )}
+                        {colId === "notificacion" &&
+                          selectedGroupKeys.length > 0 && (
+                            <NotificacionHeaderAction
+                              selectedCount={selectedGroupKeys.length}
+                              onEnviarLiquidacion={handleBulkEnviarLiquidacion}
+                            />
+                          )}
                       </div>
                     </th>
                   );
@@ -2652,7 +3461,9 @@ export function LiquidacionesMesTable({
                               <td
                                 key={colId}
                                 onClick={(e) => e.stopPropagation()}
-                                className="px-4 py-3 whitespace-nowrap"
+                                className={`px-4 py-3 whitespace-nowrap ${
+                                  COLUMN_META.estadoPago.widthClass ?? ""
+                                }`}
                               >
                                 <EstadoPagoQuickSelect
                                   estado={g.estadoPago}
@@ -2804,6 +3615,18 @@ export function LiquidacionesMesTable({
                             return (
                               <td
                                 key={colId}
+                                ref={(el) => {
+                                  if (el) {
+                                    comprobanteCellRefs.current.set(
+                                      comprobanteKey,
+                                      el,
+                                    );
+                                  } else {
+                                    comprobanteCellRefs.current.delete(
+                                      comprobanteKey,
+                                    );
+                                  }
+                                }}
                                 onClick={(e) => e.stopPropagation()}
                                 onDragEnter={(e) => {
                                   if (!e.dataTransfer.types.includes("Files")) {
@@ -2995,11 +3818,34 @@ export function LiquidacionesMesTable({
                             const whatsappTooltipText = whatsappFecha
                               ? `WhatsApp enviado el ${whatsappFecha}`
                               : "WhatsApp: Sin notificar";
+                            const pref = g.preferenciaNotificacion;
+                            const prefLabel =
+                              pref === "mail"
+                                ? "Canal preferido: Mail"
+                                : pref === "whatsapp"
+                                  ? "Canal preferido: WhatsApp"
+                                  : "Canales preferidos: Mail y WhatsApp";
+                            const isMailMuted = pref === "whatsapp";
+                            const isWhatsappMuted = pref === "mail";
                             return (
                               <td
                                 key={colId}
+                                ref={(el) => {
+                                  if (el) {
+                                    notificacionCellRefs.current.set(
+                                      comprobanteKey,
+                                      el,
+                                    );
+                                  } else {
+                                    notificacionCellRefs.current.delete(
+                                      comprobanteKey,
+                                    );
+                                  }
+                                }}
                                 onClick={(e) => e.stopPropagation()}
-                                className="px-4 py-3 whitespace-nowrap"
+                                className={`px-4 py-3 whitespace-nowrap ${
+                                  COLUMN_META.notificacion.widthClass ?? ""
+                                }`}
                               >
                                 <div className="flex items-center justify-start gap-1.5">
                                   <button
@@ -3016,21 +3862,26 @@ export function LiquidacionesMesTable({
                                     onMouseEnter={(e) =>
                                       showDocHoverTooltip(
                                         e.currentTarget,
-                                        mailTooltipText,
+                                        `${mailTooltipText} · ${prefLabel}`,
                                       )
                                     }
                                     onFocus={(e) =>
                                       showDocHoverTooltip(
                                         e.currentTarget,
-                                        mailTooltipText,
+                                        `${mailTooltipText} · ${prefLabel}`,
                                       )
                                     }
                                     onMouseLeave={() =>
                                       setDocHoverTooltip(null)
                                     }
                                     onBlur={() => setDocHoverTooltip(null)}
+                                    title={`${mailTooltipText} · ${prefLabel}`}
                                     aria-label={`${mailTooltipText} - ${g.nombre}`}
                                     className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                                      isMailMuted
+                                        ? "opacity-45 hover:opacity-100"
+                                        : ""
+                                    } ${
                                       g.mailEnviado
                                         ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
                                         : "border-[#e4e7ec] bg-[#f9fafb] text-[#667085] hover:border-[#d0d5dd] hover:text-[#101828]"
@@ -3061,21 +3912,26 @@ export function LiquidacionesMesTable({
                                     onMouseEnter={(e) =>
                                       showDocHoverTooltip(
                                         e.currentTarget,
-                                        whatsappTooltipText,
+                                        `${whatsappTooltipText} · ${prefLabel}`,
                                       )
                                     }
                                     onFocus={(e) =>
                                       showDocHoverTooltip(
                                         e.currentTarget,
-                                        whatsappTooltipText,
+                                        `${whatsappTooltipText} · ${prefLabel}`,
                                       )
                                     }
                                     onMouseLeave={() =>
                                       setDocHoverTooltip(null)
                                     }
                                     onBlur={() => setDocHoverTooltip(null)}
+                                    title={`${whatsappTooltipText} · ${prefLabel}`}
                                     aria-label={`${whatsappTooltipText} - ${g.nombre}`}
                                     className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border transition-colors ${
+                                      isWhatsappMuted
+                                        ? "opacity-45 hover:opacity-100"
+                                        : ""
+                                    } ${
                                       whatsappFecha
                                         ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80"
                                         : "border-[#e4e7ec] bg-[#f9fafb] text-[#667085] hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700"
@@ -3094,6 +3950,50 @@ export function LiquidacionesMesTable({
                                       <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
                                       <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
                                     </svg>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDocHoverTooltip(null);
+                                      const rect =
+                                        e.currentTarget.getBoundingClientRect();
+                                      setPrefPopover((prev) =>
+                                        prev?.key === comprobanteKey
+                                          ? null
+                                          : {
+                                              key: comprobanteKey,
+                                              grupo: g,
+                                              anchorRect: {
+                                                top: rect.top,
+                                                bottom: rect.bottom,
+                                                left: rect.left,
+                                                right: rect.right,
+                                              },
+                                            },
+                                      );
+                                    }}
+                                    onMouseEnter={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        prefLabel,
+                                      )
+                                    }
+                                    onFocus={(e) =>
+                                      showDocHoverTooltip(
+                                        e.currentTarget,
+                                        prefLabel,
+                                      )
+                                    }
+                                    onMouseLeave={() =>
+                                      setDocHoverTooltip(null)
+                                    }
+                                    onBlur={() => setDocHoverTooltip(null)}
+                                    title={prefLabel}
+                                    aria-label={`${prefLabel} - Cambiar preferencia de ${g.nombre}`}
+                                    className="inline-flex h-7 w-5 cursor-pointer items-center justify-center rounded-md border border-transparent text-[#667085] transition-colors hover:border-[#e4e7ec] hover:bg-[#f9fafb] hover:text-[#101828]"
+                                  >
+                                    <ChevronDown className="h-3 w-3" />
                                   </button>
                                 </div>
                               </td>
@@ -3193,9 +4093,11 @@ export function LiquidacionesMesTable({
             ? [mailModalTarget.grupo]
             : mailModalTarget.grupos;
         const emailSubject =
-          activeMailType === "cobro"
-            ? `Pago realizado · Liquidación Pool ${resumenMes.label}`
-            : `Liquidación Pool ${resumenMes.label}`;
+          activeMailType === "comprobante"
+            ? `Comprobante de transferencia · Liquidación Pool ${resumenMes.label}`
+            : activeMailType === "cobro"
+              ? `Pago realizado · Liquidación Pool ${resumenMes.label}`
+              : `Liquidación Pool ${resumenMes.label}`;
         const emailDateLabel = new Date().toLocaleDateString("es-AR", {
           day: "2-digit",
           month: "short",
@@ -3234,8 +4136,8 @@ export function LiquidacionesMesTable({
 
                 <p className="mt-3 text-xs leading-relaxed text-[#344054]">
                   {targetGrupos.length === 1
-                    ? `¿Estás seguro que deseas enviar ${activeMailType === "cobro" ? "la confirmación de pago" : "la liquidación"} de ${resumenMes.label} a ${targetGrupos[0].nombre}?`
-                    : `¿Estás seguro que deseas enviar ${activeMailType === "cobro" ? "la confirmación de pago" : "la liquidación"} de ${resumenMes.label} a ${targetGrupos.length} personas?`}
+                    ? `¿Estás seguro que deseas enviar ${activeMailType === "comprobante" ? "el comprobante de pago" : activeMailType === "cobro" ? "la confirmación de pago" : "la liquidación"} de ${resumenMes.label} a ${targetGrupos[0].nombre}?`
+                    : `¿Estás seguro que deseas enviar ${activeMailType === "comprobante" ? "el comprobante de pago" : activeMailType === "cobro" ? "la confirmación de pago" : "la liquidación"} de ${resumenMes.label} a ${targetGrupos.length} personas?`}
                 </p>
 
                 <label className="mt-3.5 flex cursor-pointer items-center gap-2 text-xs font-medium text-[#344054]">
@@ -3300,13 +4202,17 @@ export function LiquidacionesMesTable({
                     className="text-sm font-semibold text-[#101828]"
                   >
                     {mailModalTarget.type === "single"
-                      ? activeMailType === "cobro"
-                        ? "Confirmación de pago realizado"
-                        : "Notificación de liquidación"
+                      ? activeMailType === "comprobante"
+                        ? "Comprobante de transferencia"
+                        : activeMailType === "cobro"
+                          ? "Confirmación de pago realizado"
+                          : "Notificación de liquidación"
                       : (mailModalTarget.title ??
-                        (activeMailType === "cobro"
-                          ? "Enviar mail de pago realizado"
-                          : "Enviar mail de liquidación"))}
+                        (activeMailType === "comprobante"
+                          ? "Enviar comprobante de transferencia"
+                          : activeMailType === "cobro"
+                            ? "Enviar mail de pago realizado"
+                            : "Enviar mail de liquidación"))}
                   </h3>
                   <span className="rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 text-[11px] font-medium text-[#667085]">
                     Modo demo
@@ -3868,6 +4774,16 @@ export function LiquidacionesMesTable({
         onSave={(nextConfig) => {
           setAutoConfig(nextConfig);
           setAutoModalOpen(false);
+          void fetch("/api/automatizaciones", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              id: desarrolloActual.id,
+              config: nextConfig,
+            }),
+          }).catch((err) => {
+            console.error("[LiquidacionesMesTable] Error guardando automatizaciones:", err);
+          });
           if (nextConfig.autoPagoPorComprobante.enabled) {
             let pagosRegistrados = 0;
             for (const g of inversoresAgrupados) {
@@ -4166,6 +5082,19 @@ export function LiquidacionesMesTable({
                       ...prev,
                       [docConfirmTooltip.key]: fechaHoy,
                     }));
+                    void fetch("/api/pagos", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        desarrolloId: desarrolloActual.id,
+                        mes: resumenMes.mes,
+                        inversorIds: docConfirmTooltip.grupo.inversorIds,
+                        whatsappEnviado: true,
+                        fechaWhatsappEnviado: fechaHoy,
+                      }),
+                    }).catch((err) => {
+                      console.error("[LiquidacionesMesTable] Error guardando whatsapp:", err);
+                    });
                     showToast(
                       `WhatsApp enviado a ${docConfirmTooltip.grupo.nombre} (modo demo).`,
                     );
@@ -4188,6 +5117,190 @@ export function LiquidacionesMesTable({
                     ? "Enviar WhatsApp"
                     : "Quitar"}
               </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {prefPopover &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={prefPopoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Preferencia de notificación para ${prefPopover.grupo.nombre}`}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: prefPopoverPosition.top,
+              left: prefPopoverPosition.left,
+              transform: prefPopoverPosition.openUpward
+                ? "translateY(-100%)"
+                : undefined,
+            }}
+            className="z-50 w-48 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <p className="px-2 py-1 text-[11px] font-semibold text-[#667085]">
+              Canal preferido
+            </p>
+            {(
+              [
+                { value: "mail", label: "Solo Mail" },
+                { value: "whatsapp", label: "Solo WhatsApp" },
+                { value: "ambos", label: "Mail y WhatsApp" },
+              ] as const
+            ).map((opt) => {
+              const isSelectedPref =
+                prefPopover.grupo.preferenciaNotificacion === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isSelectedPref}
+                  onClick={() => {
+                    const targetGrupo = prefPopover.grupo;
+                    setPrefPopover(null);
+                    void actualizarPreferenciaInversor(
+                      targetGrupo.inversorIds,
+                      opt.value,
+                    );
+                    showToast(
+                      `Preferencia de ${targetGrupo.nombre}: ${opt.label}`,
+                    );
+                  }}
+                  className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                    isSelectedPref
+                      ? "bg-[#f5f8ff] font-medium text-[#101828]"
+                      : "text-[#344054] hover:bg-[#f9fafb]"
+                  }`}
+                >
+                  <span>{opt.label}</span>
+                  {isSelectedPref && (
+                    <Check className="h-3.5 w-3.5 text-[#465fff]" />
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )}
+
+      {postComprobantePrompt &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={postComprobantePromptRef}
+            data-table-portal="true"
+            role="dialog"
+            aria-label={`Enviar notificación a ${postComprobantePrompt.grupo.nombre}`}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: postComprobantePosition.top,
+              left: postComprobantePosition.left,
+              transform: postComprobantePosition.openUpward
+                ? "translateY(-100%)"
+                : undefined,
+            }}
+            className="z-50 w-72 rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
+          >
+            <p className="text-xs font-semibold leading-snug text-[#101828]">
+              Comprobante adjuntado. ¿Enviar notificación a{" "}
+              {postComprobantePrompt.grupo.nombre}?
+            </p>
+            <div className="mt-2.5 flex flex-wrap items-center justify-end gap-1.5">
+              {(() => {
+                const pref = postComprobantePrompt.grupo.preferenciaNotificacion;
+                const handleOpenMail = () => {
+                  const targetGrupo = postComprobantePrompt.grupo;
+                  setPostComprobantePrompt(null);
+                  openMailModal({
+                    type: "single",
+                    grupo: targetGrupo,
+                    mailType: "comprobante",
+                  });
+                };
+                const handleOpenWhatsapp = () => {
+                  const { key, grupo, anchorRect } = postComprobantePrompt;
+                  setPostComprobantePrompt(null);
+                  setDocConfirmTooltip({
+                    action: "send_whatsapp",
+                    key,
+                    grupo,
+                    title: `¿Enviar comprobante de ${resumenMes.label} por WhatsApp a ${grupo.nombre}?`,
+                    anchorRect,
+                  });
+                };
+
+                const mailBtn = (isPrimary: boolean) => (
+                  <button
+                    key="mail"
+                    type="button"
+                    onClick={handleOpenMail}
+                    className={
+                      isPrimary
+                        ? "cursor-pointer rounded-lg bg-[#465fff] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3641f5]"
+                        : "cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-[11px] font-medium text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                    }
+                  >
+                    Mail
+                  </button>
+                );
+
+                const whatsappBtn = (isPrimary: boolean) => (
+                  <button
+                    key="whatsapp"
+                    type="button"
+                    onClick={handleOpenWhatsapp}
+                    className={
+                      isPrimary
+                        ? "cursor-pointer rounded-lg bg-[#12b76a] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#039855]"
+                        : "cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-[11px] font-medium text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                    }
+                  >
+                    WhatsApp
+                  </button>
+                );
+
+                const dismissBtn = (
+                  <button
+                    key="dismiss"
+                    type="button"
+                    onClick={() => setPostComprobantePrompt(null)}
+                    className="cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-[11px] font-medium text-[#667085] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                  >
+                    Ahora no
+                  </button>
+                );
+
+                if (pref === "mail") {
+                  return (
+                    <>
+                      {dismissBtn}
+                      {whatsappBtn(false)}
+                      {mailBtn(true)}
+                    </>
+                  );
+                }
+                if (pref === "whatsapp") {
+                  return (
+                    <>
+                      {dismissBtn}
+                      {mailBtn(false)}
+                      {whatsappBtn(true)}
+                    </>
+                  );
+                }
+                return (
+                  <>
+                    {dismissBtn}
+                    {mailBtn(true)}
+                    {whatsappBtn(true)}
+                  </>
+                );
+              })()}
             </div>
           </div>,
           document.body,

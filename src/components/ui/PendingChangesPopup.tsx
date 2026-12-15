@@ -12,6 +12,7 @@ export interface PendingChangesPopupProps {
   discardAsIcon?: boolean;
   hideSaveButton?: boolean;
   saveLabel?: string;
+  saveDisabled?: boolean;
   ariaLabel?: string;
   leadingContent?: React.ReactNode;
 }
@@ -24,6 +25,7 @@ export function PendingChangesPopup({
   discardAsIcon = false,
   hideSaveButton = false,
   saveLabel = "Guardar",
+  saveDisabled = false,
   ariaLabel = "Cambios pendientes",
   leadingContent,
 }: PendingChangesPopupProps) {
@@ -65,6 +67,7 @@ export function PendingChangesPopup({
           <ActionButton
             variant="primary"
             size="sm"
+            disabled={saveDisabled}
             tabIndex={visible ? 0 : -1}
             onClick={onSave}
           >

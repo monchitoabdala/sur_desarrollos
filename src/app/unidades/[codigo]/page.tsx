@@ -1,17 +1,17 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
-  Building2,
-  Calendar,
   CheckCircle2,
   ExternalLink,
-  Layers,
-  Maximize2,
+  Mail,
+  MessageSquare,
   Pencil,
+  Plus,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -23,6 +23,13 @@ import {
   UnidadDetalle,
 } from "@/data/sur-mock";
 import {
+  computeEffectivePoolPct,
+  computeTotalSubscribedUnits,
+  computeUnitShareInPool,
+  matchesUnidadCode,
+  parseInvestorUnidadParts,
+} from "@/lib/pool-calculations";
+import {
   ActionButton,
   Card,
   CardContent,
@@ -33,6 +40,10 @@ import {
   FilterBar,
   FilterBarSelectConfig,
   FilterBarTab,
+  FloatingToast,
+  FloatingToastVariant,
+  QuickNotifyModal,
+  QuickNotifyRecipient,
   RowActionsMenu,
   StatusBadge,
 } from "@/components/ui";
@@ -52,27 +63,32 @@ type TipologiaOption = (typeof TIPOLOGIA_PRESETS)[number] | "Custom";
 interface InversorVinculado {
   id: string;
   nombre: string;
+  email?: string;
+  rawUnidad: string;
+  fraccionUnidad: number;
   fraccionLabel: string;
   porcentajeUnidadEnPool: number;
   porcentajeTotalInversor: number;
   banco: string;
 }
 
-function matchesUnidad(unidadText: string, depto: string): boolean {
-  const escaped = depto.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const regex = new RegExp(`(^|[^A-Za-z0-9])${escaped}([^A-Za-z0-9]|$)`, "i");
-  return regex.test(unidadText);
+interface UniqueInvestorOption {
+  nombre: string;
+  email?: string;
+  cuit: string;
+  banco: string;
+  cbu: string;
 }
 
-function extractFraccionLabel(unidadText: string): string {
+function extractFraccionLabel(unidadText: string, fraccionPct: number): string {
   const pctMatch = unidadText.match(/(\d+(?:[.,]\d+)?%)/);
   if (pctMatch) {
-    return `${pctMatch[1]} de la unidad`;
+    return `${fraccionPct}% de la unidad`;
   }
-  if (/completo/i.test(unidadText)) {
+  if (/completo/i.test(unidadText) || fraccionPct >= 100) {
     return "100% de la unidad";
   }
-  return "Titularidad compartida";
+  return `${fraccionPct}% de la unidad`;
 }
 
 function extractPorcentajeUnidad(unidadText: string): number {
@@ -104,13 +120,39 @@ export default function UnidadDetallePage() {
     marcarCobrado,
     getUnidadDetalle,
     actualizarUnidad,
+    cambiarEstadoUnidad,
+    agregarInversor,
+    actualizarInversor,
+    eliminarInversores,
   } = useSurData();
 
   const [activeTab, setActiveTab] = useState<EstadoTab>("Todas");
   const [search, setSearch] = useState("");
   const [mesFilter, setMesFilter] = useState("");
   const [page, setPage] = useState(1);
+
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastVariant, setToastVariant] =
+    useState<FloatingToastVariant>("success");
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [updatingEstado, setUpdatingEstado] = useState(false);
+
+  const [notifyModalState, setNotifyModalState] = useState<{
+    open: boolean;
+    channel: "mail" | "whatsapp";
+  } | null>(null);
+
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const [addingInversor, setAddingInversor] = useState(false);
+  const [selectedInvestorKey, setSelectedInvestorKey] = useState<string>("");
+  const [nuevoNombre, setNuevoNombre] = useState<string>("");
+  const [fraccionInput, setFraccionInput] = useState<string>("");
+  const [addError, setAddError] = useState<string | null>(null);
+  const [savingAdd, setSavingAdd] = useState(false);
+
   const [editModalOpen, setEditModalOpen] = useState(false);
   const [pisoInput, setPisoInput] = useState("");
   const [tipologiaOption, setTipologiaOption] =
@@ -121,9 +163,18 @@ export default function UnidadDetallePage() {
     useState<EstadoEtapaUnidad>("Activa en Pool");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = (
+    msg: string,
+    variant: FloatingToastVariant = "success",
+  ) => {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    setToastVariant(variant);
     setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 3500);
+    toastTimerRef.current = setTimeout(() => {
+      setToastMsg(null);
+    }, 3500);
   };
 
   const resolvedCodigo = useMemo(
@@ -173,29 +224,49 @@ export default function UnidadDetallePage() {
     unitReservas.length,
   ]);
 
+  const totalSubscribedUnits = useMemo(() => {
+    const subscribed = computeTotalSubscribedUnits(
+      inversores,
+      desarrolloActual.unidadesDetalle,
+    );
+    return subscribed > 0 ? subscribed : desarrolloActual.deptos.length;
+  }, [
+    inversores,
+    desarrolloActual.unidadesDetalle,
+    desarrolloActual.deptos.length,
+  ]);
+
   const inversoresVinculados = useMemo<InversorVinculado[]>(() => {
     if (!resolvedCodigo) return [];
     const list: InversorVinculado[] = [];
     for (const inv of inversores) {
-      if (!matchesUnidad(inv.unidad, resolvedCodigo)) continue;
-      const deptosCubiertos = desarrolloActual.deptos.filter((d) =>
-        matchesUnidad(inv.unidad, d),
-      ).length;
-      const divisor = Math.max(1, deptosCubiertos);
-      const porcentajeUnidadEnPool = Number(
-        (inv.porcentaje / divisor).toFixed(2),
+      if (!matchesUnidadCode(inv.unidad, resolvedCodigo)) continue;
+      const parts = parseInvestorUnidadParts(inv.unidad, [
+        { codigo: resolvedCodigo },
+      ]);
+      const fraccionUnidad =
+        parts.length > 0
+          ? parts[0].fractionPct
+          : extractPorcentajeUnidad(inv.unidad);
+      const porcentajeUnidadEnPool = computeUnitShareInPool(
+        fraccionUnidad,
+        true,
+        totalSubscribedUnits,
       );
       list.push({
         id: inv.id,
         nombre: inv.nombre,
-        fraccionLabel: extractFraccionLabel(inv.unidad),
+        email: inv.email,
+        rawUnidad: inv.unidad,
+        fraccionUnidad,
+        fraccionLabel: extractFraccionLabel(inv.unidad, fraccionUnidad),
         porcentajeUnidadEnPool,
         porcentajeTotalInversor: inv.porcentaje,
         banco: inv.banco,
       });
     }
     return list;
-  }, [inversores, desarrolloActual.deptos, resolvedCodigo]);
+  }, [inversores, resolvedCodigo, totalSubscribedUnits]);
 
   const totalPorcentajePool = useMemo(
     () =>
@@ -213,12 +284,11 @@ export default function UnidadDetallePage() {
     }
     let sumComprado = 0;
     let fideicomiso = false;
-    for (const inv of inversores) {
-      if (!matchesUnidad(inv.unidad, resolvedCodigo)) continue;
+    for (const inv of inversoresVinculados) {
       if (inv.nombre.trim().toLowerCase().startsWith("fideicomiso")) {
         fideicomiso = true;
       }
-      sumComprado += extractPorcentajeUnidad(inv.unidad);
+      sumComprado += inv.fraccionUnidad;
     }
     return {
       porcentajeComprado: Math.min(
@@ -227,7 +297,40 @@ export default function UnidadDetallePage() {
       ),
       tieneFideicomiso: fideicomiso,
     };
-  }, [inversores, resolvedCodigo]);
+  }, [inversoresVinculados, resolvedCodigo]);
+
+  const disponible = Math.max(
+    0,
+    Number((100 - porcentajeComprado).toFixed(2)),
+  );
+
+  const uniqueInvestors = useMemo<UniqueInvestorOption[]>(() => {
+    const map = new Map<string, UniqueInvestorOption>();
+    for (const inv of inversores) {
+      const key = inv.nombre.trim().toLowerCase();
+      if (!key || map.has(key)) continue;
+      map.set(key, {
+        nombre: inv.nombre.trim(),
+        email: inv.email,
+        cuit: inv.cuit,
+        banco: inv.banco,
+        cbu: inv.cbu,
+      });
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, "es"),
+    );
+  }, [inversores]);
+
+  const notifyRecipients = useMemo<QuickNotifyRecipient[]>(
+    () =>
+      inversoresVinculados.map((inv) => ({
+        id: inv.id,
+        nombre: inv.nombre,
+        email: inv.email,
+      })),
+    [inversoresVinculados],
+  );
 
   const resumenUnidad = useMemo(() => {
     const totalNoches = unitReservas.reduce((acc, r) => acc + r.noches, 0);
@@ -309,11 +412,171 @@ export default function UnidadDetallePage() {
     );
   };
 
+  const handleInlineEstadoChange = async (nuevoEstado: EstadoEtapaUnidad) => {
+    if (!unitSpecs || updatingEstado || nuevoEstado === unitSpecs.estadoEtapa) {
+      return;
+    }
+    setUpdatingEstado(true);
+    try {
+      const res = await cambiarEstadoUnidad(unitSpecs.codigo, nuevoEstado);
+      if (res.ok) {
+        showToast(
+          `Estado de unidad ${unitSpecs.codigo} actualizado a "${nuevoEstado}".`,
+        );
+      } else {
+        showToast(
+          res.error ??
+            `No se pudo actualizar el estado de ${unitSpecs.codigo}.`,
+          "error",
+        );
+      }
+    } finally {
+      setUpdatingEstado(false);
+    }
+  };
+
+  const handleRemoveInversor = async (inv: InversorVinculado) => {
+    if (!resolvedCodigo) return;
+    setRemovingId(inv.id);
+    try {
+      const segments = inv.rawUnidad
+        .split(/[+,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const remainingSegments = segments.filter(
+        (seg) => !matchesUnidadCode(seg, resolvedCodigo),
+      );
+
+      if (remainingSegments.length === 0) {
+        const res = await eliminarInversores([inv.id]);
+        if (!res.ok) {
+          showToast(
+            res.error ??
+              `No se pudo quitar a ${inv.nombre} de ${resolvedCodigo}.`,
+            "error",
+          );
+          return;
+        }
+        showToast(
+          `Inversor ${inv.nombre} quitado de la unidad ${resolvedCodigo}.`,
+        );
+        return;
+      }
+
+      const nextUnidad = remainingSegments.join(" + ");
+      const { displayPct } = computeEffectivePoolPct(
+        { unidad: nextUnidad, porcentaje: inv.porcentajeTotalInversor },
+        desarrolloActual.deptos.map((d) => ({ codigo: d })),
+        totalSubscribedUnits,
+      );
+
+      actualizarInversor(inv.id, {
+        unidad: nextUnidad,
+        porcentaje: displayPct,
+      });
+      showToast(
+        `Inversor ${inv.nombre} quitado de la unidad ${resolvedCodigo}.`,
+      );
+    } finally {
+      setRemovingId(null);
+      setConfirmRemoveId(null);
+    }
+  };
+
+  const startAddingInversor = () => {
+    const suggested = disponible > 0 ? Math.min(50, disponible) : 0;
+    setSelectedInvestorKey(uniqueInvestors[0]?.nombre ?? "__nuevo__");
+    setNuevoNombre("");
+    setFraccionInput(String(suggested));
+    setAddError(null);
+    setConfirmRemoveId(null);
+    setAddingInversor(true);
+  };
+
+  const parsedFraccion = Number(fraccionInput);
+  const exceedsDisponible =
+    Number.isFinite(parsedFraccion) && parsedFraccion > disponible;
+  const validFraccion =
+    disponible > 0 &&
+    Number.isFinite(parsedFraccion) &&
+    parsedFraccion > 0 &&
+    parsedFraccion <= disponible
+      ? parsedFraccion
+      : 0;
+  const previewPoolPct = computeUnitShareInPool(
+    validFraccion,
+    true,
+    totalSubscribedUnits + validFraccion / 100,
+  );
+
+  const handleConfirmAddInversor = async (
+    e: React.FormEvent<HTMLFormElement>,
+  ) => {
+    e.preventDefault();
+    if (!resolvedCodigo || savingAdd) return;
+    setAddError(null);
+
+    if (disponible <= 0) {
+      setAddError("Esta unidad ya esta cubierta al 100%.");
+      return;
+    }
+
+    if (!Number.isFinite(parsedFraccion) || parsedFraccion <= 0) {
+      setAddError("Ingresa un porcentaje mayor a 0.");
+      return;
+    }
+
+    if (parsedFraccion > disponible) {
+      setAddError(`Maximo disponible: ${disponible}%`);
+      return;
+    }
+
+    const isNew = selectedInvestorKey === "__nuevo__";
+    const existing = isNew
+      ? undefined
+      : uniqueInvestors.find((u) => u.nombre === selectedInvestorKey);
+
+    const nombre = isNew ? nuevoNombre.trim() : (existing?.nombre ?? "");
+    if (!nombre) {
+      setAddError("Ingresa el nombre del inversor.");
+      return;
+    }
+
+    const fraccionClean = Number(parsedFraccion.toFixed(2));
+    const poolClean = Number(previewPoolPct.toFixed(2));
+
+    setSavingAdd(true);
+    try {
+      const res = await agregarInversor({
+        nombre,
+        email: existing?.email,
+        cuit: existing?.cuit ?? "",
+        unidad: `${fraccionClean}% ${resolvedCodigo}`,
+        porcentaje: poolClean,
+        banco: existing?.banco ?? "",
+        cbu: existing?.cbu ?? "",
+      });
+
+      if (!res.ok) {
+        setAddError(res.error);
+        showToast(res.error, "error");
+        return;
+      }
+
+      setAddingInversor(false);
+      setAddError(null);
+      showToast(`Inversor agregado a la unidad ${resolvedCodigo}.`);
+    } finally {
+      setSavingAdd(false);
+    }
+  };
+
   const openEditModal = () => {
     if (!unitSpecs) return;
     setPisoInput(String(unitSpecs.pisoNumero));
     const matchedPreset = TIPOLOGIA_PRESETS.find(
-      (preset) => preset.toLowerCase() === unitSpecs.tipologia.trim().toLowerCase(),
+      (preset) =>
+        preset.toLowerCase() === unitSpecs.tipologia.trim().toLowerCase(),
     );
     if (matchedPreset) {
       setTipologiaOption(matchedPreset);
@@ -515,138 +778,134 @@ export default function UnidadDetallePage() {
 
   return (
     <div className="space-y-6">
-      {/* Toast Notification */}
-      {toastMsg && (
-        <div className="fixed right-6 bottom-6 z-50 flex items-center gap-2.5 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-medium text-[#101828] shadow-theme-lg">
-          <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-          <span>{toastMsg}</span>
-        </div>
-      )}
+      <FloatingToast
+        message={toastMsg}
+        variant={toastVariant}
+        onClose={() => setToastMsg(null)}
+      />
 
-      {/* Unit Header & Specs Card */}
+      {/* Clean Unit Header Card */}
       <Card>
         <CardContent className="p-6">
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-4">
-              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl border border-[#c2d6ff] bg-[#ecf3ff] font-heading text-lg font-semibold text-[#465fff]">
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#c2d6ff] bg-[#ecf3ff] font-heading text-base font-semibold text-[#465fff]">
                 {unitSpecs.codigo}
               </span>
-              <div>
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <h1 className="font-heading text-xl font-semibold text-[#101828]">
                     {unitSpecs.codigo}
                   </h1>
-                  <StatusBadge
-                    status={unitSpecs.estadoEtapa}
-                    variant={
-                      unitSpecs.estadoEtapa === "Activa en Pool"
-                        ? "success"
-                        : "warning"
+                  <select
+                    aria-label="Estado de Etapa"
+                    value={unitSpecs.estadoEtapa}
+                    disabled={updatingEstado}
+                    onChange={(e) =>
+                      void handleInlineEstadoChange(
+                        e.target.value as EstadoEtapaUnidad,
+                      )
                     }
-                  />
-                  <ActionButton
-                    variant="outline"
-                    size="sm"
-                    icon={<Pencil className="h-3.5 w-3.5" />}
-                    onClick={openEditModal}
+                    className={`h-7 cursor-pointer rounded-full border px-2.5 text-xs font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[#465fff]/20 disabled:cursor-not-allowed disabled:opacity-60 ${
+                      unitSpecs.estadoEtapa === "Activa en Pool"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : "border-amber-200 bg-amber-50 text-amber-700"
+                    }`}
                   >
-                    Editar unidad
-                  </ActionButton>
+                    <option value="Activa en Pool">Activa en Pool</option>
+                    <option value="En construccion">En construccion</option>
+                  </select>
                 </div>
                 <p className="mt-1 text-sm text-[#667085]">
-                  {desarrolloActual.nombre} · {desarrolloActual.ubicacion}
+                  {unitSpecs.piso} · {unitSpecs.tipologia} · {unitSpecs.m2} m²
+                  <span className="mx-1.5 text-[#d0d5dd]">|</span>
+                  {desarrolloActual.nombre}
                 </p>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#667085]">
-                  Reservas Totales
-                </p>
-                <p className="mt-1 font-heading text-base font-semibold text-[#101828] tabular-nums">
-                  {unitReservas.length}
-                </p>
-              </div>
-              <div className="rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#667085]">
-                  Noches Acumuladas
-                </p>
-                <p className="mt-1 font-heading text-base font-semibold text-[#101828] tabular-nums">
-                  {resumenUnidad.totalNoches}
-                </p>
-              </div>
-              <div className="rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#667085]">
-                  Facturado Historico
-                </p>
-                <p className="mt-1 font-heading text-base font-semibold text-[#101828] tabular-nums">
-                  {formatArs(resumenUnidad.totalFacturado)}
-                </p>
-              </div>
-              <div className="rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-3.5 py-2.5">
-                <p className="text-[11px] font-medium text-[#667085]">
-                  Cobrado Neto
-                </p>
-                <p className="mt-1 font-heading text-base font-semibold text-emerald-700 tabular-nums">
-                  {formatArs(resumenUnidad.totalCobrado)}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-6 grid grid-cols-2 gap-4 border-t border-[#e4e7ec] pt-5 sm:grid-cols-4">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#465fff]">
-                <Building2 className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="text-xs text-[#667085]">Codigo / Piso</p>
-                <p className="text-sm font-medium text-[#101828]">
-                  {unitSpecs.codigo} · {unitSpecs.piso}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#465fff]">
-                <Layers className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="text-xs text-[#667085]">Tipologia</p>
-                <p className="text-sm font-medium text-[#101828]">
-                  {unitSpecs.tipologia}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#465fff]">
-                <Maximize2 className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="text-xs text-[#667085]">Superficie</p>
-                <p className="text-sm font-medium text-[#101828] tabular-nums">
-                  {unitSpecs.m2} m²
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#465fff]">
-                <Calendar className="h-4 w-4" />
-              </span>
-              <div>
-                <p className="text-xs text-[#667085]">Pendientes de Cobro</p>
-                <p className="text-sm font-medium text-[#101828] tabular-nums">
-                  {resumenUnidad.pendientes}{" "}
-                  {resumenUnidad.pendientes === 1 ? "factura" : "facturas"}
-                </p>
-              </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <ActionButton
+                variant="outline"
+                size="icon"
+                icon={<Mail className="h-4 w-4" />}
+                disabled={notifyRecipients.length === 0}
+                aria-label="Enviar email a inversores de la unidad"
+                title={
+                  notifyRecipients.length === 0
+                    ? "Sin inversores vinculados"
+                    : "Enviar email a inversores"
+                }
+                onClick={() =>
+                  setNotifyModalState({ open: true, channel: "mail" })
+                }
+              />
+              <ActionButton
+                variant="outline"
+                size="icon"
+                icon={<MessageSquare className="h-4 w-4" />}
+                disabled={notifyRecipients.length === 0}
+                aria-label="Enviar WhatsApp a inversores de la unidad"
+                title={
+                  notifyRecipients.length === 0
+                    ? "Sin inversores vinculados"
+                    : "Enviar WhatsApp a inversores"
+                }
+                onClick={() =>
+                  setNotifyModalState({ open: true, channel: "whatsapp" })
+                }
+              />
+              <ActionButton
+                variant="outline"
+                size="sm"
+                icon={<Pencil className="h-3.5 w-3.5" />}
+                onClick={openEditModal}
+              >
+                Editar unidad
+              </ActionButton>
             </div>
           </div>
         </CardContent>
       </Card>
+
+      {/* Clean 4-Column White KPI Strip */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-xl border border-[#e4e7ec] bg-white p-4">
+          <p className="text-xs font-medium text-[#667085]">Reservas Totales</p>
+          <p className="mt-1.5 font-heading text-xl font-semibold text-[#101828] tabular-nums">
+            {unitReservas.length}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#e4e7ec] bg-white p-4">
+          <p className="text-xs font-medium text-[#667085]">
+            Noches Acumuladas
+          </p>
+          <p className="mt-1.5 font-heading text-xl font-semibold text-[#101828] tabular-nums">
+            {resumenUnidad.totalNoches}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#e4e7ec] bg-white p-4">
+          <p className="text-xs font-medium text-[#667085]">
+            Facturado Historico
+          </p>
+          <p className="mt-1.5 font-heading text-xl font-semibold text-[#101828] tabular-nums">
+            {formatArs(resumenUnidad.totalFacturado)}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-[#e4e7ec] bg-white p-4">
+          <p className="text-xs font-medium text-[#667085]">Cobrado Neto</p>
+          <p className="mt-1.5 font-heading text-xl font-semibold text-emerald-700 tabular-nums">
+            {formatArs(resumenUnidad.totalCobrado)}
+          </p>
+          <p className="mt-1 text-xs text-[#667085] tabular-nums">
+            Pendientes de Cobro: {resumenUnidad.pendientes}{" "}
+            {resumenUnidad.pendientes === 1 ? "factura" : "facturas"}
+          </p>
+        </div>
+      </div>
 
       {/* Linked Investors Card */}
       <Card>
@@ -655,12 +914,30 @@ export default function UnidadDetallePage() {
             <Users className="h-4 w-4 text-[#465fff]" />
             <CardTitle>Inversores Vinculados a la Unidad</CardTitle>
           </div>
-          <span className="inline-flex items-center rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-1 text-xs font-medium text-[#101828] tabular-nums">
-            {totalPorcentajePool.toFixed(1)}% del pool asignado
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center rounded-md border border-[#e4e7ec] bg-white px-2.5 py-1 text-xs font-medium text-[#101828] tabular-nums">
+              {totalPorcentajePool.toFixed(2)}% del pool asignado
+            </span>
+            {disponible <= 0 ? (
+              <span className="inline-flex items-center rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                Unidad completa (100%)
+              </span>
+            ) : (
+              !addingInversor && (
+                <ActionButton
+                  variant="outline"
+                  size="sm"
+                  icon={<Plus className="h-3.5 w-3.5" />}
+                  onClick={startAddingInversor}
+                >
+                  Agregar inversor
+                </ActionButton>
+              )
+            )}
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="rounded-xl border border-[#e4e7ec] bg-[#f9fafb] p-4">
+          <div className="rounded-xl border border-[#e4e7ec] bg-white p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-[#344054]">
                 Inversion / Suscripcion
@@ -695,42 +972,207 @@ export default function UnidadDetallePage() {
             </div>
           </div>
 
+          {addingInversor && (
+            <form
+              onSubmit={handleConfirmAddInversor}
+              className="space-y-3 rounded-xl border border-[#c2d6ff] bg-white p-4"
+            >
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-[#101828]">
+                  Agregar inversor a {unitSpecs.codigo}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingInversor(false);
+                    setAddError(null);
+                  }}
+                  className="rounded-md p-1 text-[#667085] transition-colors hover:bg-[#f2f4f7] hover:text-[#101828]"
+                  aria-label="Cerrar formulario de agregar inversor"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#344054]">
+                    Inversor
+                  </label>
+                  <select
+                    value={selectedInvestorKey}
+                    onChange={(e) => setSelectedInvestorKey(e.target.value)}
+                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-2 text-xs text-[#101828] focus:border-[#465fff] focus:outline-none"
+                  >
+                    {uniqueInvestors.map((inv) => (
+                      <option key={inv.nombre} value={inv.nombre}>
+                        {inv.nombre}
+                      </option>
+                    ))}
+                    <option value="__nuevo__">Nuevo inversor...</option>
+                  </select>
+                </div>
+
+                <div>
+                  <div className="mb-1 flex items-center justify-between">
+                    <label className="text-xs font-medium text-[#344054]">
+                      % de la unidad
+                    </label>
+                    <span className="text-[11px] font-medium text-[#465fff] tabular-nums">
+                      {previewPoolPct.toFixed(2)}% pool
+                    </span>
+                  </div>
+                  <input
+                    type="number"
+                    min={0.1}
+                    max={disponible > 0 ? disponible : 0}
+                    step="0.1"
+                    disabled={disponible <= 0}
+                    value={fraccionInput}
+                    onChange={(e) => setFraccionInput(e.target.value)}
+                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-2 text-xs text-[#101828] tabular-nums focus:border-[#465fff] focus:outline-none disabled:bg-[#f9fafb] disabled:text-[#98a2b3]"
+                  />
+                  <p
+                    className={`mt-1 text-[11px] ${
+                      exceedsDisponible ? "text-[#d92d20]" : "text-[#667085]"
+                    }`}
+                  >
+                    Maximo disponible: {disponible}%
+                  </p>
+                </div>
+              </div>
+
+              {selectedInvestorKey === "__nuevo__" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-[#344054]">
+                    Nombre completo
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej: Juan Perez"
+                    value={nuevoNombre}
+                    onChange={(e) => setNuevoNombre(e.target.value)}
+                    autoFocus
+                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-2 text-xs text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {addError && (
+                <p className="text-xs font-medium text-[#d92d20]">{addError}</p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <ActionButton
+                  variant="outline"
+                  size="sm"
+                  disabled={savingAdd}
+                  onClick={() => {
+                    setAddingInversor(false);
+                    setAddError(null);
+                  }}
+                >
+                  Cancelar
+                </ActionButton>
+                <ActionButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={savingAdd || disponible <= 0}
+                >
+                  {savingAdd ? "Agregando..." : "Agregar"}
+                </ActionButton>
+              </div>
+            </form>
+          )}
+
           {inversoresVinculados.length > 0 ? (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {inversoresVinculados.map((inv) => (
-                <div
-                  key={inv.id}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-[#e4e7ec] bg-[#f9fafb] p-4"
-                >
-                  <div className="min-w-0">
-                    <Link
-                      href={`/inversores/${inv.id}`}
-                      className="inline-flex items-center gap-1.5 font-medium text-[#101828] transition-colors hover:text-[#465fff]"
-                    >
-                      <span className="truncate">{inv.nombre}</span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
-                    </Link>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="rounded-md border border-[#e4e7ec] bg-white px-2 py-0.5 font-medium text-[#344054]">
-                        {inv.fraccionLabel}
-                      </span>
-                      <span className="text-[#667085]">{inv.banco}</span>
+              {inversoresVinculados.map((inv) =>
+                confirmRemoveId === inv.id ? (
+                  <div
+                    key={inv.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#fecdca] bg-[#fef3f2]/70 p-4"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[#b42318]">
+                        ¿Quitar?
+                      </p>
+                      <p className="truncate text-xs text-[#b42318]/80">
+                        {inv.nombre} ({inv.fraccionLabel})
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                      <ActionButton
+                        variant="danger"
+                        size="sm"
+                        disabled={removingId === inv.id}
+                        onClick={() => void handleRemoveInversor(inv)}
+                      >
+                        {removingId === inv.id ? "..." : "Quitar"}
+                      </ActionButton>
+                      <ActionButton
+                        variant="outline"
+                        size="sm"
+                        disabled={removingId === inv.id}
+                        onClick={() => setConfirmRemoveId(null)}
+                      >
+                        Cancelar
+                      </ActionButton>
                     </div>
                   </div>
+                ) : (
+                  <div
+                    key={inv.id}
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#e4e7ec] bg-white p-4"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        href={`/inversores/${inv.id}`}
+                        className="inline-flex items-center gap-1.5 font-medium text-[#101828] transition-colors hover:text-[#465fff]"
+                      >
+                        <span className="truncate">{inv.nombre}</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                      </Link>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                        <span className="rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-2 py-0.5 font-medium text-[#344054]">
+                          {inv.fraccionLabel}
+                        </span>
+                        {inv.banco && (
+                          <span className="text-[#667085]">{inv.banco}</span>
+                        )}
+                      </div>
+                    </div>
 
-                  <div className="shrink-0 text-right">
-                    <p className="font-heading text-sm font-medium text-[#101828] tabular-nums">
-                      {inv.porcentajeUnidadEnPool}% pool
-                    </p>
-                    <Link
-                      href={`/inversores/${inv.id}`}
-                      className="mt-1 inline-block text-xs font-medium text-[#465fff] hover:underline"
-                    >
-                      Ver inversor
-                    </Link>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <div className="text-right">
+                        <p className="font-heading text-sm font-medium text-[#101828] tabular-nums">
+                          {inv.porcentajeUnidadEnPool}% pool
+                        </p>
+                        <Link
+                          href={`/inversores/${inv.id}`}
+                          className="mt-1 inline-block text-xs font-medium text-[#465fff] hover:underline"
+                        >
+                          Ver inversor
+                        </Link>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Quitar a ${inv.nombre} de ${unitSpecs.codigo}`}
+                        title="Quitar de la unidad"
+                        onClick={() => {
+                          setAddingInversor(false);
+                          setAddError(null);
+                          setConfirmRemoveId(inv.id);
+                        }}
+                        className="cursor-pointer rounded-lg p-1.5 text-[#98a2b3] transition-colors hover:bg-[#fef3f2] hover:text-[#b42318]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              ))}
+                ),
+              )}
             </div>
           ) : (
             <p className="text-sm text-[#667085]">
@@ -779,7 +1221,6 @@ export default function UnidadDetallePage() {
           data={paginatedReservas}
           rowKey={(row) => row.id}
           storageKey="unidad_reservas"
-          selectable
           page={safePage}
           pageSize={PAGE_SIZE}
           totalItems={filteredReservas.length}
@@ -787,6 +1228,22 @@ export default function UnidadDetallePage() {
           emptyText={`No hay reservas ni facturas registradas para la unidad ${unitSpecs.codigo}.`}
         />
       </div>
+
+      {notifyModalState && (
+        <QuickNotifyModal
+          open={notifyModalState.open}
+          channel={notifyModalState.channel}
+          recipients={notifyRecipients}
+          contextLabel={`Unidad ${unitSpecs.codigo}`}
+          defaultSubject={`Novedades Unidad ${unitSpecs.codigo} · ${desarrolloActual.nombreCorto}`}
+          defaultMessage={`Hola,\n\nTe compartimos novedades sobre la unidad ${unitSpecs.codigo} en ${desarrolloActual.nombreCorto}.\n\nSaludos,`}
+          onClose={() => setNotifyModalState(null)}
+          onSent={(summary) => {
+            showToast(summary, "success");
+            setNotifyModalState(null);
+          }}
+        />
+      )}
 
       {editModalOpen && (
         <div
@@ -813,7 +1270,8 @@ export default function UnidadDetallePage() {
                     Editar unidad {unitSpecs.codigo}
                   </h2>
                   <p className="text-xs text-[#667085]">
-                    Actualiza las especificaciones en {desarrolloActual.nombreCorto}
+                    Actualiza las especificaciones en{" "}
+                    {desarrolloActual.nombreCorto}
                   </p>
                 </div>
               </div>
@@ -942,19 +1400,12 @@ export default function UnidadDetallePage() {
               )}
 
               <div className="flex items-center justify-end gap-2.5 border-t border-[#e4e7ec] pt-4">
-                <button
-                  type="button"
-                  onClick={closeEditModal}
-                  className="rounded-lg border border-[#e4e7ec] bg-[#ffffff] px-4 py-2 text-sm font-medium text-[#344054] transition-colors hover:bg-[#f9fafb]"
-                >
+                <ActionButton variant="outline" onClick={closeEditModal}>
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-lg bg-[#465fff] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#3641f5]"
-                >
+                </ActionButton>
+                <ActionButton type="submit" variant="primary">
                   Guardar cambios
-                </button>
+                </ActionButton>
               </div>
             </form>
           </div>

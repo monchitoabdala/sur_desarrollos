@@ -38,3 +38,8 @@ export {
   type FloatingToastProps,
   type FloatingToastVariant,
 } from "./FloatingToast";
+export {
+  QuickNotifyModal,
+  type QuickNotifyModalProps,
+  type QuickNotifyRecipient,
+} from "./QuickNotifyModal";

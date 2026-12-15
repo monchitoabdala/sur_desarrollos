@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   CategoriaGastoExtra,
   ConfiguracionDeducciones,
@@ -31,11 +38,18 @@ import {
   ModalidadGasto,
   MonedaOperacion,
   PagoInversorMes,
+  PreferenciaNotificacion,
   ReservaFactura,
   RolUsuario,
   UnidadDetalle,
   UsuarioSistema,
 } from "@/data/sur-mock";
+
+export type { PreferenciaNotificacion };
+import {
+  computeEffectivePoolPct,
+  computeTotalSubscribedUnits,
+} from "@/lib/pool-calculations";
 
 export interface ResumenPoolMes {
   mes: MesPool;
@@ -50,6 +64,8 @@ export interface ResumenPoolMes {
   deduccionFiduciario: number;
   deduccionServiciosSeguros: number;
   totalDeduccionesPorcentaje: number;
+  gastosFijos: number;
+  gastosExtraordinariosUnicos: number;
   gastosExtraordinarios: number;
   totalDeducciones: number;
   netoFacturado: number;
@@ -97,12 +113,16 @@ export type AgregarUnidadResult =
 export interface NuevoInversorInput {
   nombre: string;
   email?: string;
-  cuit: string;
+  cuit?: string;
   unidad: string;
   porcentaje: number;
-  banco: string;
-  cbu: string;
+  banco?: string;
+  cbu?: string;
 }
+
+export type AgregarInversorResult =
+  | { ok: true; inversor: InversorPool }
+  | { ok: false; error: string };
 
 export interface GuardarResumenInlineInput {
   mes: MesPool;
@@ -147,12 +167,19 @@ interface SurDataContextValue {
   cambiarEstadoReserva: (reservaId: string, estado: EstadoReserva) => void;
   agregarReserva: (input: NuevaReservaInput) => ReservaFactura;
   agregarUnidad: (input: NuevaUnidadInput) => AgregarUnidadResult;
-  cambiarEstadoUnidad: (codigo: string, estadoEtapa: EstadoEtapaUnidad) => void;
+  cambiarEstadoUnidad: (
+    codigo: string,
+    estadoEtapa: EstadoEtapaUnidad,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  cambiarEstadoUnidades: (
+    codigos: string[],
+    estadoEtapa: EstadoEtapaUnidad,
+  ) => Promise<{ ok: boolean; failed: string[]; error?: string }>;
   actualizarUnidad: (
     codigo: string,
     patch: Partial<Omit<UnidadDetalle, "codigo">>,
   ) => void;
-  agregarInversor: (input: NuevoInversorInput) => InversorPool;
+  agregarInversor: (input: NuevoInversorInput) => Promise<AgregarInversorResult>;
   actualizarInversor: (
     inversorId: string,
     patch: Partial<Omit<InversorPool, "id" | "desarrolloId">>,
@@ -161,6 +188,13 @@ interface SurDataContextValue {
     inversorId: string,
     porcentaje: number,
   ) => void;
+  actualizarPreferenciaInversor: (
+    inversorIds: string[],
+    preferencia: PreferenciaNotificacion,
+  ) => Promise<{ ok: boolean; error?: string }>;
+  eliminarInversores: (
+    inversorIds: string[],
+  ) => Promise<{ ok: boolean; failed: string[]; error?: string }>;
   registrarPagoInversor: (
     inversorId: string,
     codigoTxn?: string,
@@ -172,6 +206,11 @@ interface SurDataContextValue {
   ) => void;
   marcarMailEnviadoMes: (mes?: MesPool, inversorIds?: string[]) => void;
   agregarGastoExtra: (input: NuevoGastoExtraInput) => void;
+  editarGastoExtra: (
+    gastoId: string,
+    patch: { concepto?: string; monto?: number; categoria?: string },
+  ) => void;
+  eliminarGastoExtra: (gastoId: string) => void;
   agregarCategoriaGasto: (nombre: string) => void;
   cambiarCategoriaGasto: (gastoId: string, categoria: string) => void;
   actualizarMontoGasto: (gastoId: string, monto: number) => void;
@@ -235,7 +274,7 @@ export function calcularMontoGastoMes(
   return gasto.monto;
 }
 
-function getAlicuotaKey(
+export function getAlicuotaKey(
   gasto: GastoExtraordinario,
 ): keyof ConfiguracionDeducciones | null {
   if (
@@ -351,12 +390,32 @@ function computeResumenMes(
     deduccionFiduciario +
     deduccionServiciosSeguros;
 
+  const gastosFijos = gastosDelMes
+    .filter(
+      (g) =>
+        getAlicuotaKey(g) === null && (g.frecuencia ?? "Unico") !== "Unico",
+    )
+    .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
+
+  const gastosExtraordinariosUnicosCalculado = gastosDelMes
+    .filter(
+      (g) =>
+        getAlicuotaKey(g) === null && (g.frecuencia ?? "Unico") === "Unico",
+    )
+    .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
+
   const gastosExtraordinarios =
     overrides?.gastosExtraordinarios !== undefined
       ? Math.max(0, Math.round(overrides.gastosExtraordinarios))
-      : gastosDelMes
-          .filter((g) => getAlicuotaKey(g) === null)
-          .reduce((acc, g) => acc + calcularMontoGastoMes(g, cobradoNeto), 0);
+      : gastosFijos + gastosExtraordinariosUnicosCalculado;
+
+  const gastosExtraordinariosUnicos =
+    overrides?.gastosExtraordinarios !== undefined
+      ? Math.max(
+          0,
+          Math.round(overrides.gastosExtraordinarios) - gastosFijos,
+        )
+      : gastosExtraordinariosUnicosCalculado;
 
   const totalDeducciones = totalDeduccionesPorcentaje + gastosExtraordinarios;
   const netoFacturado = facturadoTotal - totalDeducciones;
@@ -375,6 +434,8 @@ function computeResumenMes(
     deduccionFiduciario,
     deduccionServiciosSeguros,
     totalDeduccionesPorcentaje,
+    gastosFijos,
+    gastosExtraordinariosUnicos,
     gastosExtraordinarios,
     totalDeducciones,
     netoFacturado,
@@ -389,9 +450,58 @@ function getDefaultMesPool(): MesPool {
   return matched ? matched.id : "2026-12";
 }
 
+const SELECTED_DESARROLLO_STORAGE_KEY = "sur_selected_desarrollo";
+const desarrolloListeners = new Set<() => void>();
+
+function subscribeSelectedDesarrollo(callback: () => void) {
+  desarrolloListeners.add(callback);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === SELECTED_DESARROLLO_STORAGE_KEY) {
+      callback();
+    }
+  };
+  window.addEventListener("storage", handleStorage);
+  return () => {
+    desarrolloListeners.delete(callback);
+    window.removeEventListener("storage", handleStorage);
+  };
+}
+
+function getSelectedDesarrolloSnapshot(): DesarrolloId {
+  try {
+    const saved = window.localStorage.getItem(SELECTED_DESARROLLO_STORAGE_KEY);
+    if (saved === "rdls-1" || saved === "torre-2-rdls") {
+      return saved;
+    }
+  } catch {
+    // Ignorar errores de acceso a localStorage
+  }
+  return "rdls-1";
+}
+
+function getSelectedDesarrolloServerSnapshot(): DesarrolloId {
+  return "rdls-1";
+}
+
 export function SurDataProvider({ children }: { children: React.ReactNode }) {
-  const [selectedDesarrollo, setSelectedDesarrollo] =
-    useState<DesarrolloId>("rdls-1");
+  const selectedDesarrollo = useSyncExternalStore(
+    subscribeSelectedDesarrollo,
+    getSelectedDesarrolloSnapshot,
+    getSelectedDesarrolloServerSnapshot,
+  );
+
+  const setSelectedDesarrollo = (id: DesarrolloId) => {
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(SELECTED_DESARROLLO_STORAGE_KEY, id);
+      } catch {
+        // Ignorar errores de acceso a localStorage
+      }
+      for (const listener of desarrolloListeners) {
+        listener();
+      }
+    }
+  };
   const [selectedMes, setSelectedMes] = useState<MesPool>(getDefaultMesPool);
   const [allReservas, setAllReservas] = useState<ReservaFactura[]>(() => [
     ...INITIAL_RESERVAS.map((r) => ({ ...r, desarrolloId: "rdls-1" as const })),
@@ -445,6 +555,168 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     Record<string, ConfiguracionDeducciones>
   >({});
   const [usuarios, setUsuarios] = useState<UsuarioSistema[]>(INITIAL_USUARIOS);
+
+  const persistRequest = (url: string, init: RequestInit) => {
+    void fetch(url, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        ...(init.headers ?? {}),
+      },
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          const text = await res.text().catch(() => "");
+          console.error(
+            "[SurDataContext] Error HTTP persistiendo en API:",
+            url,
+            res.status,
+            text,
+          );
+        }
+      })
+      .catch((err) => {
+        console.error("[SurDataContext] Error persistiendo en API:", url, err);
+      });
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    async function hydrateFromDb() {
+      try {
+        const res = await fetch("/api/pool", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          desarrollos?: DesarrolloInfo[];
+          reservas?: ReservaFactura[];
+          gastosExtra?: GastoExtraordinario[];
+          categoriasGasto?: CategoriaGastoExtra[];
+          deducciones?: Array<{
+            desarrolloId: DesarrolloId;
+            mes: string;
+            comercializadoraMantenimiento: number;
+            fiduciario: number;
+            prestadoraServiciosSeguros: number;
+            facturadoOverride: number | null;
+            cobradoOverride: number | null;
+            gastosExtraOverride: number | null;
+          }>;
+          inversores?: InversorPool[];
+          pagosInversores?: Array<{
+            desarrolloId: DesarrolloId;
+            mes: MesPool;
+            inversorId: string;
+            estadoPago: EstadoPagoInversor;
+            codigoTxn: string | null;
+            fechaPago: string | null;
+            mailEnviado: boolean;
+            fechaMailEnviado: string | null;
+          }>;
+          usuarios?: UsuarioSistema[];
+        };
+        if (cancelled || !data.ok) return;
+
+        if (Array.isArray(data.desarrollos) && data.desarrollos.length > 0) {
+          setDesarrollos(data.desarrollos);
+        }
+        if (Array.isArray(data.reservas)) {
+          setAllReservas(data.reservas);
+        }
+        if (Array.isArray(data.gastosExtra)) {
+          setAllGastosExtra(data.gastosExtra);
+        }
+        if (
+          Array.isArray(data.categoriasGasto) &&
+          data.categoriasGasto.length > 0
+        ) {
+          setCategoriasGasto(data.categoriasGasto);
+        }
+        if (Array.isArray(data.inversores)) {
+          setAllInversores(data.inversores);
+        }
+        if (Array.isArray(data.usuarios) && data.usuarios.length > 0) {
+          setUsuarios(data.usuarios);
+        }
+
+        if (Array.isArray(data.deducciones)) {
+          const nextBase: Record<DesarrolloId, ConfiguracionDeducciones> = {
+            ...INITIAL_DEDUCCIONES_POR_DESARROLLO,
+          };
+          const nextDedOverrides: Record<string, ConfiguracionDeducciones> = {};
+          const nextFactOverrides: Record<string, number> = {};
+          const nextCobOverrides: Record<string, number> = {};
+          const nextGastosOverrides: Record<string, number> = {};
+
+          for (const row of data.deducciones) {
+            if (!row.mes) {
+              nextBase[row.desarrolloId] = {
+                comercializadoraMantenimiento:
+                  row.comercializadoraMantenimiento,
+                fiduciario: row.fiduciario,
+                prestadoraServiciosSeguros: row.prestadoraServiciosSeguros,
+              };
+            } else {
+              const key = `${row.desarrolloId}:${row.mes}`;
+              nextDedOverrides[key] = {
+                comercializadoraMantenimiento:
+                  row.comercializadoraMantenimiento,
+                fiduciario: row.fiduciario,
+                prestadoraServiciosSeguros: row.prestadoraServiciosSeguros,
+              };
+              if (row.facturadoOverride !== null) {
+                nextFactOverrides[key] = row.facturadoOverride;
+              }
+              if (row.cobradoOverride !== null) {
+                nextCobOverrides[key] = row.cobradoOverride;
+              }
+              if (row.gastosExtraOverride !== null) {
+                nextGastosOverrides[key] = row.gastosExtraOverride;
+              }
+            }
+          }
+          setDeduccionesByDesarrollo(nextBase);
+          setDeduccionesOverrideByKey(nextDedOverrides);
+          setFacturadoOverrideByKey(nextFactOverrides);
+          setCobradoOverrideByKey(nextCobOverrides);
+          setGastosExtraOverrideByKey(nextGastosOverrides);
+        }
+
+        if (Array.isArray(data.pagosInversores)) {
+          const nextPagos: Record<
+            DesarrolloId,
+            Record<MesPool, Record<string, PagoInversorMes>>
+          > = {
+            "rdls-1": {} as Record<MesPool, Record<string, PagoInversorMes>>,
+            "torre-2-rdls": {} as Record<
+              MesPool,
+              Record<string, PagoInversorMes>
+            >,
+          };
+          for (const row of data.pagosInversores) {
+            const devMap = nextPagos[row.desarrolloId] ?? {};
+            const mesMap = devMap[row.mes] ?? {};
+            mesMap[row.inversorId] = {
+              estadoPago: row.estadoPago,
+              codigoTxn: row.codigoTxn,
+              fechaPago: row.fechaPago,
+              mailEnviado: Boolean(row.mailEnviado),
+              fechaMailEnviado: row.fechaMailEnviado ?? null,
+            };
+            devMap[row.mes] = mesMap;
+            nextPagos[row.desarrolloId] = devMap;
+          }
+          setPagosByDesarrollo(nextPagos);
+        }
+      } catch {
+        // Fallback silencioso a datos iniciales si la API no esta disponible
+      }
+    }
+    void hydrateFromDb();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const clearOverrideForKeys = (
     setter: React.Dispatch<React.SetStateAction<Record<string, number>>>,
@@ -636,25 +908,42 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
 
   const inversoresLiquidacion = useMemo<InversorLiquidacion[]>(() => {
     const pagosDelMes = pagosInversores[selectedMes] ?? {};
+    const totalSubscribedUnits = computeTotalSubscribedUnits(
+      inversores,
+      desarrolloActual.unidadesDetalle,
+    );
     return inversores.map((inv) => {
       const pago = pagosDelMes[inv.id] ?? {
         estadoPago: "Pendiente",
         codigoTxn: null,
         fechaPago: null,
       };
+      const { exactPct, displayPct } = computeEffectivePoolPct(
+        inv,
+        desarrolloActual.unidadesDetalle,
+        totalSubscribedUnits,
+      );
       return {
         ...inv,
+        preferenciaNotificacion: inv.preferenciaNotificacion ?? "ambos",
+        porcentaje: displayPct,
         estadoPago: pago.estadoPago,
         codigoTxn: pago.codigoTxn,
         fechaPago: pago.fechaPago,
         mailEnviado: Boolean(pago.mailEnviado),
         fechaMailEnviado: pago.fechaMailEnviado ?? null,
         montoLiquidar: Math.round(
-          Math.max(0, resumenMes.totalDistribuible) * (inv.porcentaje / 100),
+          Math.max(0, resumenMes.totalDistribuible) * (exactPct / 100),
         ),
       };
     });
-  }, [inversores, pagosInversores, selectedMes, resumenMes.totalDistribuible]);
+  }, [
+    inversores,
+    pagosInversores,
+    selectedMes,
+    resumenMes.totalDistribuible,
+    desarrolloActual.unidadesDetalle,
+  ]);
 
   const marcarCobrado = (reservaId: string) => {
     const today = new Date().toISOString().slice(0, 10);
@@ -674,6 +963,13 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           : r,
       ),
     );
+    persistRequest(`/api/reservas/${encodeURIComponent(reservaId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        estado: "Cobrado",
+        fechaCobro: target?.fechaCobro ?? today,
+      }),
+    });
   };
 
   const cambiarEstadoReserva = (reservaId: string, estado: EstadoReserva) => {
@@ -694,6 +990,14 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           : r,
       ),
     );
+    persistRequest(`/api/reservas/${encodeURIComponent(reservaId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        estado,
+        fechaCobro:
+          estado === "Cobrado" ? (target?.fechaCobro ?? today) : null,
+      }),
+    });
   };
 
   const agregarReserva = (input: NuevaReservaInput): ReservaFactura => {
@@ -735,6 +1039,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     clearOverrideForKeys(setCobradoOverrideByKey, [
       `${selectedDesarrollo}:${input.mes}`,
     ]);
+    persistRequest("/api/reservas", {
+      method: "POST",
+      body: JSON.stringify(nueva),
+    });
     return nueva;
   };
 
@@ -775,23 +1083,133 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       ),
     );
 
+    persistRequest("/api/unidades", {
+      method: "POST",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        ...nuevaUnidad,
+      }),
+    });
+
     return { ok: true, unidad: nuevaUnidad };
   };
 
-  const cambiarEstadoUnidad = (
+  const cambiarEstadoUnidad = async (
     codigo: string,
     estadoEtapa: EstadoEtapaUnidad,
-  ) => {
+  ): Promise<{ ok: boolean; error?: string }> => {
     const normalized = codigo.trim().toLowerCase();
-    if (!normalized) return;
+    if (!normalized) {
+      return { ok: false, error: "Codigo de unidad invalido." };
+    }
+
+    const targetDesarrollo = selectedDesarrollo;
+    const previousEstado = desarrolloActual.unidadesDetalle.find(
+      (u) => u.codigo.toLowerCase() === normalized,
+    )?.estadoEtapa;
+
+    const applyEstado = (nextEstado: EstadoEtapaUnidad) => {
+      setDesarrollos((prev) =>
+        prev.map((d) =>
+          d.id === targetDesarrollo
+            ? {
+                ...d,
+                unidadesDetalle: d.unidadesDetalle.map((u) =>
+                  u.codigo.toLowerCase() === normalized
+                    ? { ...u, estadoEtapa: nextEstado }
+                    : u,
+                ),
+              }
+            : d,
+        ),
+      );
+    };
+
+    applyEstado(estadoEtapa);
+
+    try {
+      const res = await fetch(
+        `/api/unidades/${encodeURIComponent(codigo.trim())}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            desarrolloId: targetDesarrollo,
+            estadoEtapa,
+          }),
+        },
+      );
+
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        let errorMsg = `No se pudo guardar el estado de ${codigo.trim()} (${res.status}).`;
+        try {
+          const parsed = JSON.parse(bodyText) as { error?: string };
+          if (parsed?.error) errorMsg = parsed.error;
+        } catch {
+          // Usar mensaje por defecto
+        }
+        console.error(
+          "[SurDataContext] Error persistiendo estadoEtapa:",
+          res.status,
+          bodyText,
+        );
+        if (previousEstado) {
+          applyEstado(previousEstado);
+        }
+        return { ok: false, error: errorMsg };
+      }
+
+      return { ok: true };
+    } catch (err) {
+      console.error(
+        "[SurDataContext] Error de red persistiendo estadoEtapa:",
+        err,
+      );
+      if (previousEstado) {
+        applyEstado(previousEstado);
+      }
+      return {
+        ok: false,
+        error: `No se pudo guardar el estado de ${codigo.trim()} en la base de datos.`,
+      };
+    }
+  };
+
+  const cambiarEstadoUnidades = async (
+    codigos: string[],
+    estadoEtapa: EstadoEtapaUnidad,
+  ): Promise<{ ok: boolean; failed: string[]; error?: string }> => {
+    const uniqueEntries: Array<{ raw: string; normalized: string }> = [];
+    const seen = new Set<string>();
+    for (const codigo of codigos) {
+      const raw = codigo.trim();
+      const normalized = raw.toLowerCase();
+      if (!normalized || seen.has(normalized)) continue;
+      seen.add(normalized);
+      uniqueEntries.push({ raw, normalized });
+    }
+
+    if (uniqueEntries.length === 0) {
+      return { ok: true, failed: [] };
+    }
+
+    const targetDesarrollo = selectedDesarrollo;
+    const previousEstados = new Map<string, EstadoEtapaUnidad>();
+    for (const u of desarrolloActual.unidadesDetalle) {
+      const norm = u.codigo.toLowerCase();
+      if (seen.has(norm)) {
+        previousEstados.set(norm, u.estadoEtapa);
+      }
+    }
 
     setDesarrollos((prev) =>
       prev.map((d) =>
-        d.id === selectedDesarrollo
+        d.id === targetDesarrollo
           ? {
               ...d,
               unidadesDetalle: d.unidadesDetalle.map((u) =>
-                u.codigo.toLowerCase() === normalized
+                seen.has(u.codigo.toLowerCase())
                   ? { ...u, estadoEtapa }
                   : u,
               ),
@@ -799,6 +1217,91 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           : d,
       ),
     );
+
+    const results = await Promise.all(
+      uniqueEntries.map(async ({ raw, normalized }) => {
+        try {
+          const res = await fetch(
+            `/api/unidades/${encodeURIComponent(raw)}`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                desarrolloId: targetDesarrollo,
+                estadoEtapa,
+              }),
+            },
+          );
+
+          if (!res.ok) {
+            const bodyText = await res.text().catch(() => "");
+            let errorMsg = `No se pudo guardar el estado de ${raw} (${res.status}).`;
+            try {
+              const parsed = JSON.parse(bodyText) as { error?: string };
+              if (parsed?.error) errorMsg = parsed.error;
+            } catch {
+              // Usar mensaje por defecto
+            }
+            console.error(
+              "[SurDataContext] Error persistiendo estadoEtapa en lote:",
+              raw,
+              res.status,
+              bodyText,
+            );
+            return { raw, normalized, ok: false as const, error: errorMsg };
+          }
+
+          return { raw, normalized, ok: true as const };
+        } catch (err) {
+          console.error(
+            "[SurDataContext] Error de red persistiendo estadoEtapa en lote:",
+            raw,
+            err,
+          );
+          return {
+            raw,
+            normalized,
+            ok: false as const,
+            error: `No se pudo guardar el estado de ${raw} en la base de datos.`,
+          };
+        }
+      }),
+    );
+
+    const failedResults = results.filter((r) => !r.ok);
+    if (failedResults.length > 0) {
+      const failedSet = new Set(failedResults.map((r) => r.normalized));
+      setDesarrollos((prev) =>
+        prev.map((d) =>
+          d.id === targetDesarrollo
+            ? {
+                ...d,
+                unidadesDetalle: d.unidadesDetalle.map((u) => {
+                  const norm = u.codigo.toLowerCase();
+                  if (!failedSet.has(norm)) return u;
+                  const prevEstado = previousEstados.get(norm);
+                  return prevEstado ? { ...u, estadoEtapa: prevEstado } : u;
+                }),
+              }
+            : d,
+        ),
+      );
+
+      const failedCodigos = failedResults.map((r) => r.raw);
+      const firstError = failedResults[0]?.error;
+      const summaryError =
+        failedCodigos.length === uniqueEntries.length
+          ? firstError ?? "No se pudo actualizar el estado de las unidades."
+          : `No se pudo actualizar ${failedCodigos.length} de ${uniqueEntries.length} unidades (${failedCodigos.join(", ")}).`;
+
+      return {
+        ok: false,
+        failed: failedCodigos,
+        error: summaryError,
+      };
+    }
+
+    return { ok: true, failed: [] };
   };
 
   const actualizarUnidad = (
@@ -840,9 +1343,19 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           : d,
       ),
     );
+
+    persistRequest(`/api/unidades/${encodeURIComponent(codigo.trim())}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        ...patch,
+      }),
+    });
   };
 
-  const agregarInversor = (input: NuevoInversorInput): InversorPool => {
+  const agregarInversor = async (
+    input: NuevoInversorInput,
+  ): Promise<AgregarInversorResult> => {
     const prefix = selectedDesarrollo === "torre-2-rdls" ? "t2-inv" : "inv";
     const id = `${prefix}-${Date.now()}`;
 
@@ -850,20 +1363,19 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       id,
       desarrolloId: selectedDesarrollo,
       nombre: input.nombre.trim(),
-      email:
-        input.email?.trim() ||
-        `${input.nombre.trim().toLowerCase().replace(/[^a-z0-9]+/g, ".")}@inversor.sur.com`,
-      cuit: input.cuit.trim(),
+      email: input.email?.trim() ?? "",
+      cuit: input.cuit?.trim() ?? "",
       unidad: input.unidad.trim(),
       porcentaje: Number(input.porcentaje),
-      banco: input.banco.trim(),
-      cbu: input.cbu.trim(),
+      banco: input.banco?.trim() ?? "",
+      cbu: input.cbu?.trim() ?? "",
     };
 
+    const desarrolloTarget = selectedDesarrollo;
     setAllInversores((prev) => [...prev, nuevo]);
 
     setPagosByDesarrollo((prev) => {
-      const currentDesPagos = prev[selectedDesarrollo];
+      const currentDesPagos = prev[desarrolloTarget];
       const updatedDesPagos = { ...currentDesPagos };
       for (const mesOpt of MESES_POOL) {
         updatedDesPagos[mesOpt.id] = {
@@ -879,11 +1391,60 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       }
       return {
         ...prev,
-        [selectedDesarrollo]: updatedDesPagos,
+        [desarrolloTarget]: updatedDesPagos,
       };
     });
 
-    return nuevo;
+    const revertOptimisticInsert = () => {
+      setAllInversores((prev) => prev.filter((inv) => inv.id !== id));
+      setPagosByDesarrollo((prev) => {
+        const currentDesPagos = prev[desarrolloTarget];
+        if (!currentDesPagos) return prev;
+        const updatedDesPagos = { ...currentDesPagos };
+        for (const mesOpt of MESES_POOL) {
+          const mesPagos = currentDesPagos[mesOpt.id];
+          if (mesPagos && id in mesPagos) {
+            const rest = { ...mesPagos };
+            delete rest[id];
+            updatedDesPagos[mesOpt.id] = rest;
+          }
+        }
+        return {
+          ...prev,
+          [desarrolloTarget]: updatedDesPagos,
+        };
+      });
+    };
+
+    try {
+      const res = await fetch("/api/inversores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nuevo),
+      });
+
+      if (!res.ok) {
+        const bodyText = await res.text().catch(() => "");
+        let errorMsg = `No se pudo crear el inversor (${res.status}).`;
+        try {
+          const parsed = JSON.parse(bodyText) as { error?: string };
+          if (parsed?.error) errorMsg = parsed.error;
+        } catch {
+          // Usar mensaje por defecto
+        }
+        revertOptimisticInsert();
+        return { ok: false, error: errorMsg };
+      }
+
+      return { ok: true, inversor: nuevo };
+    } catch (err) {
+      console.error("[SurDataContext] Error creando inversor:", err);
+      revertOptimisticInsert();
+      return {
+        ok: false,
+        error: "Error de red al guardar el inversor.",
+      };
+    }
   };
 
   const actualizarInversor = (
@@ -911,6 +1472,11 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         };
       }),
     );
+
+    persistRequest(`/api/inversores/${encodeURIComponent(inversorId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
   };
 
   const actualizarPorcentajeInversor = (
@@ -924,6 +1490,183 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         inv.id === inversorId ? { ...inv, porcentaje: clamped } : inv,
       ),
     );
+    persistRequest(`/api/inversores/${encodeURIComponent(inversorId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ porcentaje: clamped }),
+    });
+  };
+
+  const actualizarPreferenciaInversor = async (
+    inversorIds: string[],
+    preferencia: PreferenciaNotificacion,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const uniqueIds = Array.from(
+      new Set(inversorIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    if (uniqueIds.length === 0) {
+      return { ok: true };
+    }
+
+    const idSet = new Set(uniqueIds);
+    const previousById = new Map<string, PreferenciaNotificacion | undefined>();
+    for (const inv of allInversores) {
+      if (idSet.has(inv.id)) {
+        previousById.set(inv.id, inv.preferenciaNotificacion);
+      }
+    }
+
+    setAllInversores((prev) =>
+      prev.map((inv) =>
+        idSet.has(inv.id)
+          ? { ...inv, preferenciaNotificacion: preferencia }
+          : inv,
+      ),
+    );
+
+    try {
+      const results = await Promise.all(
+        uniqueIds.map(async (id) => {
+          const res = await fetch(
+            `/api/inversores/${encodeURIComponent(id)}`,
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ preferenciaNotificacion: preferencia }),
+            },
+          );
+          if (!res.ok) {
+            const bodyText = await res.text().catch(() => "");
+            let errorMsg = `No se pudo actualizar la preferencia (${res.status}).`;
+            try {
+              const parsed = JSON.parse(bodyText) as { error?: string };
+              if (parsed?.error) errorMsg = parsed.error;
+            } catch {
+              // Usar mensaje por defecto
+            }
+            return { ok: false as const, error: errorMsg };
+          }
+          return { ok: true as const };
+        }),
+      );
+
+      const failed = results.find((r) => !r.ok);
+      if (failed && !failed.ok) {
+        setAllInversores((prev) =>
+          prev.map((inv) =>
+            idSet.has(inv.id)
+              ? { ...inv, preferenciaNotificacion: previousById.get(inv.id) }
+              : inv,
+          ),
+        );
+        return { ok: false, error: failed.error };
+      }
+
+      return { ok: true };
+    } catch (err) {
+      console.error(
+        "[SurDataContext] Error persistiendo preferenciaNotificacion:",
+        err,
+      );
+      setAllInversores((prev) =>
+        prev.map((inv) =>
+          idSet.has(inv.id)
+            ? { ...inv, preferenciaNotificacion: previousById.get(inv.id) }
+            : inv,
+        ),
+      );
+      return {
+        ok: false,
+        error: "Error de red al guardar preferencia de notificación.",
+      };
+    }
+  };
+
+  const eliminarInversores = async (
+    inversorIds: string[],
+  ): Promise<{ ok: boolean; failed: string[]; error?: string }> => {
+    const uniqueIds = Array.from(
+      new Set(inversorIds.map((id) => id.trim()).filter(Boolean)),
+    );
+    if (uniqueIds.length === 0) {
+      return { ok: true, failed: [] };
+    }
+
+    const idSet = new Set(uniqueIds);
+    const removedById = new Map<string, InversorPool>();
+    for (const inv of allInversores) {
+      if (idSet.has(inv.id)) {
+        removedById.set(inv.id, inv);
+      }
+    }
+
+    setAllInversores((prev) => prev.filter((inv) => !idSet.has(inv.id)));
+
+    const results = await Promise.all(
+      uniqueIds.map(async (id) => {
+        try {
+          const res = await fetch(
+            `/api/inversores/${encodeURIComponent(id)}`,
+            {
+              method: "DELETE",
+            },
+          );
+          if (!res.ok) {
+            const bodyText = await res.text().catch(() => "");
+            let errorMsg = `No se pudo eliminar el inversor (${res.status}).`;
+            try {
+              const parsed = JSON.parse(bodyText) as { error?: string };
+              if (parsed?.error) errorMsg = parsed.error;
+            } catch {
+              // Usar mensaje por defecto
+            }
+            console.error(
+              "[SurDataContext] Error eliminando inversor:",
+              id,
+              res.status,
+              bodyText,
+            );
+            return { id, ok: false as const, error: errorMsg };
+          }
+          return { id, ok: true as const };
+        } catch (err) {
+          console.error(
+            "[SurDataContext] Error de red eliminando inversor:",
+            id,
+            err,
+          );
+          return {
+            id,
+            ok: false as const,
+            error: "Error de red al eliminar inversor.",
+          };
+        }
+      }),
+    );
+
+    const failedResults = results.filter((r) => !r.ok);
+    if (failedResults.length > 0) {
+      const failedIds = failedResults.map((r) => r.id);
+      const toRestore = failedIds
+        .map((id) => removedById.get(id))
+        .filter((inv): inv is InversorPool => inv !== undefined);
+      if (toRestore.length > 0) {
+        setAllInversores((prev) => {
+          const existingIds = new Set(prev.map((inv) => inv.id));
+          return [
+            ...prev,
+            ...toRestore.filter((inv) => !existingIds.has(inv.id)),
+          ];
+        });
+      }
+      const firstError = failedResults[0]?.error;
+      const summaryError =
+        failedIds.length === uniqueIds.length
+          ? (firstError ?? "No se pudieron eliminar los inversores.")
+          : `No se pudieron eliminar ${failedIds.length} de ${uniqueIds.length} inversores.`;
+      return { ok: false, failed: failedIds, error: summaryError };
+    }
+
+    return { ok: true, failed: [] };
   };
 
   const registrarPagoInversor = (
@@ -950,6 +1693,18 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         },
       },
     }));
+
+    persistRequest("/api/pagos", {
+      method: "POST",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        mes,
+        inversorId,
+        estadoPago: "Pagado",
+        codigoTxn: generatedTxn,
+        fechaPago: today,
+      }),
+    });
   };
 
   const cambiarEstadoPagoInversor = (
@@ -985,6 +1740,16 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
+
+    persistRequest("/api/pagos", {
+      method: "PATCH",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        mes: selectedMes,
+        inversorId,
+        estadoPago,
+      }),
+    });
   };
 
   const marcarMailEnviadoMes = (mes?: MesPool, inversorIds?: string[]) => {
@@ -1017,6 +1782,17 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
+
+    persistRequest("/api/pagos", {
+      method: "PATCH",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        mes: targetMes,
+        inversorIds: targetIds,
+        mailEnviado: true,
+        fechaMailEnviado: today,
+      }),
+    });
   };
 
   const agregarGastoExtra = (input: NuevoGastoExtraInput) => {
@@ -1045,6 +1821,80 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       gastoAplicaEnMes(nuevo, m.id),
     ).map((m) => `${selectedDesarrollo}:${m.id}`);
     clearOverrideForKeys(setGastosExtraOverrideByKey, affectedKeys);
+    persistRequest("/api/gastos", {
+      method: "POST",
+      body: JSON.stringify(nuevo),
+    });
+  };
+
+  const editarGastoExtra = (
+    gastoId: string,
+    patch: { concepto?: string; monto?: number; categoria?: string },
+  ) => {
+    const target = allGastosExtra.find((g) => g.id === gastoId);
+    if (!target) return;
+
+    const nextConcepto =
+      patch.concepto !== undefined ? patch.concepto.trim() : undefined;
+    const nextCategoria =
+      patch.categoria !== undefined ? patch.categoria.trim() : undefined;
+    const isPorcentual = (target.modalidad ?? "Fijo") === "Porcentual";
+    const nextMonto =
+      patch.monto !== undefined && Number.isFinite(patch.monto)
+        ? isPorcentual
+          ? Math.max(0, Math.min(100, patch.monto))
+          : Math.max(0, patch.monto)
+        : undefined;
+
+    if (
+      nextMonto !== undefined &&
+      getAlicuotaKey(target) === null
+    ) {
+      const devId = target.desarrolloId ?? "rdls-1";
+      const affectedKeys = MESES_POOL.filter((m) =>
+        gastoAplicaEnMes(target, m.id),
+      ).map((m) => `${devId}:${m.id}`);
+      clearOverrideForKeys(setGastosExtraOverrideByKey, affectedKeys);
+    }
+
+    const body: Record<string, unknown> = {};
+    if (nextConcepto) body.concepto = nextConcepto;
+    if (nextCategoria) body.categoria = nextCategoria;
+    if (nextMonto !== undefined) body.monto = nextMonto;
+    if (Object.keys(body).length === 0) return;
+
+    setAllGastosExtra((prev) =>
+      prev.map((g) =>
+        g.id === gastoId
+          ? {
+              ...g,
+              ...(nextConcepto ? { concepto: nextConcepto } : {}),
+              ...(nextCategoria ? { categoria: nextCategoria } : {}),
+              ...(nextMonto !== undefined ? { monto: nextMonto } : {}),
+            }
+          : g,
+      ),
+    );
+
+    persistRequest(`/api/gastos/${encodeURIComponent(gastoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  };
+
+  const eliminarGastoExtra = (gastoId: string) => {
+    const target = allGastosExtra.find((g) => g.id === gastoId);
+    if (target && getAlicuotaKey(target) === null) {
+      const devId = target.desarrolloId ?? "rdls-1";
+      const affectedKeys = MESES_POOL.filter((m) =>
+        gastoAplicaEnMes(target, m.id),
+      ).map((m) => `${devId}:${m.id}`);
+      clearOverrideForKeys(setGastosExtraOverrideByKey, affectedKeys);
+    }
+    setAllGastosExtra((prev) => prev.filter((g) => g.id !== gastoId));
+    persistRequest(`/api/gastos/${encodeURIComponent(gastoId)}`, {
+      method: "DELETE",
+    });
   };
 
   const agregarCategoriaGasto = (nombre: string) => {
@@ -1056,6 +1906,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       }
       return [...prev, trimmed];
     });
+    persistRequest("/api/gastos/categorias", {
+      method: "POST",
+      body: JSON.stringify({ nombre: trimmed }),
+    });
   };
 
   const cambiarCategoriaGasto = (gastoId: string, categoria: string) => {
@@ -1064,6 +1918,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     setAllGastosExtra((prev) =>
       prev.map((g) => (g.id === gastoId ? { ...g, categoria: trimmed } : g)),
     );
+    persistRequest(`/api/gastos/${encodeURIComponent(gastoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ categoria: trimmed }),
+    });
   };
 
   const actualizarMontoGasto = (gastoId: string, monto: number) => {
@@ -1086,6 +1944,14 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         return { ...g, monto: clamped };
       }),
     );
+    const isPorcentual = (target?.modalidad ?? "Fijo") === "Porcentual";
+    const clamped = isPorcentual
+      ? Math.max(0, Math.min(100, monto))
+      : Math.max(0, monto);
+    persistRequest(`/api/gastos/${encodeURIComponent(gastoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ monto: clamped }),
+    });
   };
 
   const actualizarFrecuenciaGasto = (
@@ -1095,6 +1961,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     setAllGastosExtra((prev) =>
       prev.map((g) => (g.id === gastoId ? { ...g, frecuencia } : g)),
     );
+    persistRequest(`/api/gastos/${encodeURIComponent(gastoId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ frecuencia }),
+    });
   };
 
   const actualizarPorcentajes = (
@@ -1149,6 +2019,21 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         return g;
       }),
     );
+
+    persistRequest("/api/deducciones", {
+      method: "PUT",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        mes: "",
+        ...(nextComercializadora !== undefined
+          ? { comercializadoraMantenimiento: nextComercializadora }
+          : {}),
+        ...(nextFiduciario !== undefined ? { fiduciario: nextFiduciario } : {}),
+        ...(nextPrestadora !== undefined
+          ? { prestadoraServiciosSeguros: nextPrestadora }
+          : {}),
+      }),
+    });
   };
 
   const guardarResumenInlineMes = (input: GuardarResumenInlineInput) => {
@@ -1208,6 +2093,39 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
       ...prev,
       [overrideKey]: nextGastosExtra,
     }));
+
+    const nextFacturadoVal =
+      input.facturadoTotal !== undefined
+        ? Math.max(0, Math.round(input.facturadoTotal))
+        : undefined;
+    const naturalFacturado = reservas
+      .filter((r) => r.mes === input.mes)
+      .reduce((acc, r) => acc + r.montoNetoArs, 0);
+
+    persistRequest("/api/deducciones", {
+      method: "PUT",
+      body: JSON.stringify({
+        desarrolloId: selectedDesarrollo,
+        mes: input.mes,
+        comercializadoraMantenimiento: Math.max(
+          0,
+          Math.min(100, input.comercializadoraMantenimiento),
+        ),
+        fiduciario: Math.max(0, Math.min(100, input.fiduciario)),
+        prestadoraServiciosSeguros: Math.max(
+          0,
+          Math.min(100, input.prestadoraServiciosSeguros),
+        ),
+        ...(nextFacturadoVal !== undefined
+          ? {
+              facturadoOverride:
+                nextFacturadoVal === naturalFacturado ? null : nextFacturadoVal,
+            }
+          : {}),
+        cobradoOverride: nextCobrado === naturalCobrado ? null : nextCobrado,
+        gastosExtraOverride: nextGastosExtra,
+      }),
+    });
   };
 
   const agregarUsuario = (input: NuevoUsuarioInput): UsuarioSistema => {
@@ -1223,6 +2141,10 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         estadoInicial === "Activo" ? "Recien creado" : "Invitacion enviada",
     };
     setUsuarios((prev) => [nuevo, ...prev]);
+    persistRequest("/api/usuarios", {
+      method: "POST",
+      body: JSON.stringify(nuevo),
+    });
     return nuevo;
   };
 
@@ -1233,16 +2155,27 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
     setUsuarios((prev) =>
       prev.map((u) => (u.id === id ? { ...u, ...patch } : u)),
     );
+    persistRequest(`/api/usuarios/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
   };
 
   const cambiarEstadoUsuario = (id: string, estado: EstadoUsuario) => {
     setUsuarios((prev) =>
       prev.map((u) => (u.id === id ? { ...u, estado } : u)),
     );
+    persistRequest(`/api/usuarios/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      body: JSON.stringify({ estado }),
+    });
   };
 
   const eliminarUsuario = (id: string) => {
     setUsuarios((prev) => prev.filter((u) => u.id !== id));
+    persistRequest(`/api/usuarios/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
   };
 
   return (
@@ -1273,14 +2206,19 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         agregarReserva,
         agregarUnidad,
         cambiarEstadoUnidad,
+        cambiarEstadoUnidades,
         actualizarUnidad,
         agregarInversor,
         actualizarInversor,
         actualizarPorcentajeInversor,
+        actualizarPreferenciaInversor,
+        eliminarInversores,
         registrarPagoInversor,
         cambiarEstadoPagoInversor,
         marcarMailEnviadoMes,
         agregarGastoExtra,
+        editarGastoExtra,
+        eliminarGastoExtra,
         agregarCategoriaGasto,
         cambiarCategoriaGasto,
         actualizarMontoGasto,

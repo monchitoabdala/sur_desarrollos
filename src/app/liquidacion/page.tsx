@@ -12,12 +12,17 @@ import React, {
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import {
+  Building2,
   Check,
   ChevronDown,
+  Clock,
   Download,
   ExternalLink,
   FileText,
+  Mail,
+  MoreVertical,
   Pencil,
+  Trash2,
   User,
   UserPlus,
   Wallet,
@@ -26,16 +31,23 @@ import {
 import { useSurData } from "@/context/SurDataContext";
 import { EstadoPagoInversor, InversorLiquidacion } from "@/data/sur-mock";
 import {
+  computeEffectivePoolPct,
+  computeTotalSubscribedUnits,
+  computeUnitShareInPool,
+  matchesUnidadCode,
+  parseInvestorUnidadParts,
+} from "@/lib/pool-calculations";
+import {
   ActionButton,
   CbuCopyButton,
   DataTable,
   DataTableColumn,
   FilterBar,
   FloatingToast,
+  FloatingToastVariant,
   PendingChangesPopup,
-  RowActionItem,
-  RowActionsMenu,
-  ToolbarActionItem,
+  QuickNotifyModal,
+  QuickNotifyRecipient,
 } from "@/components/ui";
 import {
   notifyHoverOpen,
@@ -91,9 +103,23 @@ function getCssZoom(): number {
   );
 }
 
+function getInvestorGroupKey(inv: InversorLiquidacion): string {
+  const cuit = (inv.cuit ?? "").trim().toLowerCase();
+  if (cuit.length > 0) return `cuit:${cuit}`;
+  const email = (inv.email ?? "").trim().toLowerCase();
+  if (email.length > 0) return `email:${email}`;
+  return `nombre:${(inv.nombre ?? "").trim().toLowerCase()}`;
+}
+
+interface GroupedInversorLiquidacion extends InversorLiquidacion {
+  inversorIds: string[];
+  entries: InversorLiquidacion[];
+  unidades: string[];
+}
+
 interface EstadoQuickEditCellProps {
-  row: InversorLiquidacion;
-  onChangeEstado: (inversorId: string, estado: EstadoPagoInversor) => void;
+  row: GroupedInversorLiquidacion;
+  onChangeEstado: (inversorIds: string[], estado: EstadoPagoInversor) => void;
 }
 
 function EstadoQuickEditCell({
@@ -172,7 +198,7 @@ function EstadoQuickEditCell({
   const handleSelect = (estado: EstadoPagoInversor) => {
     setOpen(false);
     if (estado !== row.estadoPago) {
-      onChangeEstado(row.id, estado);
+      onChangeEstado(row.inversorIds, estado);
     }
   };
 
@@ -258,12 +284,969 @@ function EstadoQuickEditCell({
   );
 }
 
+const ESTADO_LIQUIDACION_OPTIONS: {
+  value: EstadoPagoInversor;
+  label: string;
+  dotClass: string;
+}[] = [
+  { value: "Pagado", label: "Transferido", dotClass: "bg-emerald-500" },
+  { value: "Pendiente", label: "Pendiente", dotClass: "bg-[#98a2b3]" },
+];
+
+function EstadoHeaderAction({
+  selectedCount,
+  onSelectEstado,
+}: {
+  selectedCount: number;
+  onSelectEstado: (estado: EstadoPagoInversor) => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<FloatingPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    const zoom = getCssZoom();
+    const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = 12 / zoom;
+    const menuWidth = popoverRef.current?.offsetWidth ?? 184;
+    const menuHeight = popoverRef.current?.offsetHeight ?? 112;
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const openUpward =
+      spaceBelow < menuHeight + POPOVER_GAP && triggerTop - margin > spaceBelow;
+    const top = openUpward
+      ? triggerTop - POPOVER_GAP
+      : triggerBottom + POPOVER_GAP;
+    const maxLeft = Math.max(margin, viewportWidth - menuWidth - margin);
+    const left = Math.min(Math.max(margin, triggerLeft), maxLeft);
+    setPosition({ top, left, openUpward });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => setOpen(false);
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="relative inline-flex shrink-0"
+      draggable={false}
+      onDragStart={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Cambiar estado de los seleccionados"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Cambiar estado para ${selectedCount} ${selectedCount === 1 ? "inversor seleccionado" : "inversores seleccionados"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            setOpen(false);
+          } else {
+            updatePosition();
+            setOpen(true);
+          }
+        }}
+        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[#465fff] whitespace-nowrap transition-colors hover:bg-[#e0e7ff] focus:outline-none"
+      >
+        <span>{selectedCount}</span>
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Cambiar estado para ${selectedCount} inversores`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-44 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <div className="mb-1 border-b border-[#f2f4f7] px-2.5 py-1 text-[11px] font-medium normal-case tracking-normal text-[#667085]">
+              Cambiar {selectedCount}{" "}
+              {selectedCount === 1 ? "inversor" : "inversores"}
+            </div>
+            <div className="space-y-0.5">
+              {ESTADO_LIQUIDACION_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setOpen(false);
+                    onSelectEstado(option.value);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${option.dotClass}`}
+                  />
+                  <span>{option.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function NotificacionHeaderAction({
+  selectedCount,
+  onNotifyChannel,
+}: {
+  selectedCount: number;
+  onNotifyChannel: (channel: "mail" | "whatsapp") => void;
+}) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<FloatingPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    const zoom = getCssZoom();
+    const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = 12 / zoom;
+    const menuWidth = popoverRef.current?.offsetWidth ?? 200;
+    const menuHeight = popoverRef.current?.offsetHeight ?? 112;
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const openUpward =
+      spaceBelow < menuHeight + POPOVER_GAP && triggerTop - margin > spaceBelow;
+    const top = openUpward
+      ? triggerTop - POPOVER_GAP
+      : triggerBottom + POPOVER_GAP;
+    const maxLeft = Math.max(margin, viewportWidth - menuWidth - margin);
+    const left = Math.min(Math.max(margin, triggerLeft), maxLeft);
+    setPosition({ top, left, openUpward });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => setOpen(false);
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open]);
+
+  return (
+    <div
+      className="relative inline-flex shrink-0"
+      draggable={false}
+      onDragStart={(e) => e.stopPropagation()}
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Notificar a los seleccionados"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Notificar a ${selectedCount} ${selectedCount === 1 ? "inversor seleccionado" : "inversores seleccionados"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            setOpen(false);
+          } else {
+            updatePosition();
+            setOpen(true);
+          }
+        }}
+        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[#465fff] whitespace-nowrap transition-colors hover:bg-[#e0e7ff] focus:outline-none"
+      >
+        <span>{selectedCount}</span>
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Notificar a ${selectedCount} inversores`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-52 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <div className="mb-1 border-b border-[#f2f4f7] px-2.5 py-1 text-[11px] font-medium normal-case tracking-normal text-[#667085]">
+              Notificar {selectedCount}{" "}
+              {selectedCount === 1 ? "inversor" : "inversores"}
+            </div>
+            <div className="space-y-0.5">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onNotifyChannel("mail");
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                <span>Notificar por Mail</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  onNotifyChannel("whatsapp");
+                }}
+                className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className="h-3.5 w-3.5 shrink-0 text-emerald-600"
+                  aria-hidden="true"
+                >
+                  <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
+                  <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
+                </svg>
+                <span>Notificar por WhatsApp</span>
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function computeAnchoredMenuPosition(
+  trigger: HTMLElement,
+  menu: HTMLElement | null,
+  fallbackWidth: number,
+  fallbackHeight: number,
+): FloatingPosition {
+  const zoom = getCssZoom();
+  const rect = trigger.getBoundingClientRect();
+  const triggerTop = rect.top / zoom;
+  const triggerBottom = rect.bottom / zoom;
+  const triggerRight = rect.right / zoom;
+  const viewportWidth = window.innerWidth / zoom;
+  const viewportHeight = window.innerHeight / zoom;
+  const margin = 12 / zoom;
+
+  const menuWidth = menu?.offsetWidth ?? fallbackWidth;
+  const menuHeight = menu?.offsetHeight ?? fallbackHeight;
+  const spaceBelow = viewportHeight - triggerBottom - margin;
+  const openUpward =
+    spaceBelow < menuHeight + POPOVER_GAP && triggerTop - margin > spaceBelow;
+  const top = openUpward
+    ? Math.min(viewportHeight - margin, Math.max(margin + menuHeight, triggerTop - POPOVER_GAP))
+    : Math.max(margin, Math.min(viewportHeight - margin - menuHeight, triggerBottom + POPOVER_GAP));
+  const rawLeft = triggerRight - menuWidth;
+  const maxLeft = Math.max(margin, viewportWidth - menuWidth - margin);
+  const left = Math.min(Math.max(margin, rawLeft), maxLeft);
+
+  return { top, left, openUpward };
+}
+
+function LiquidacionToolbarAccionesMenu({
+  selectedCount,
+  onMarcarPagado,
+  onMarcarPendiente,
+  onEliminarSeleccionados,
+  onExportCsv,
+  onNuevoInversor,
+}: {
+  selectedCount: number;
+  onMarcarPagado: () => void;
+  onMarcarPendiente: () => void;
+  onEliminarSeleccionados: () => Promise<void>;
+  onExportCsv: () => void;
+  onNuevoInversor: () => void;
+}) {
+  const instanceId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [open, setOpen] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [position, setPosition] = useState<FloatingPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const clearTimer = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    setPosition(computeAnchoredMenuPosition(trigger, menuRef.current, 240, 260));
+  }, []);
+
+  const openNow = useCallback(() => {
+    clearTimer();
+    if (open) return;
+    setConfirmingDelete(false);
+    notifyHoverOpen(instanceId);
+    updatePosition();
+    setOpen(true);
+  }, [clearTimer, instanceId, open, updatePosition]);
+
+  const closeImmediate = useCallback(() => {
+    clearTimer();
+    setOpen(false);
+    setConfirmingDelete(false);
+  }, [clearTimer]);
+
+  const closeDelayed = useCallback(() => {
+    if (confirmingDelete || isDeleting) return;
+    clearTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpen(false);
+      setConfirmingDelete(false);
+    }, HOVER_CLOSE_DELAY_MS);
+  }, [clearTimer, confirmingDelete, isDeleting]);
+
+  useHoverCloseOnOtherOpen(instanceId, closeImmediate);
+
+  useEffect(() => {
+    return () => clearTimer();
+  }, [clearTimer]);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined" || !menuRef.current) return;
+    updatePosition();
+  }, [open, confirmingDelete, selectedCount, updatePosition]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeImmediate();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeImmediate();
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      updatePosition();
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open, closeImmediate, updatePosition]);
+
+  const handleConfirmDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await onEliminarSeleccionados();
+    } finally {
+      setIsDeleting(false);
+      closeImmediate();
+    }
+  };
+
+  return (
+    <div
+      className="relative"
+      onMouseEnter={openNow}
+      onMouseLeave={closeDelayed}
+    >
+      <button
+        ref={triggerRef}
+        data-table-portal="true"
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => {
+          if (open) {
+            closeImmediate();
+          } else {
+            openNow();
+          }
+        }}
+        className={`flex h-9 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors focus:outline-none ${
+          selectedCount > 0
+            ? "border-[#465fff]/40 bg-[#eef2ff] text-[#465fff] hover:bg-[#e0e7ff]"
+            : "border-[#e4e7ec] bg-white text-[#344054] hover:bg-[#f9fafb] hover:text-[#101828]"
+        }`}
+      >
+        <span>
+          {selectedCount > 0 ? `Acciones (${selectedCount})` : "Acciones"}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 transition-transform ${
+            selectedCount > 0 ? "text-[#465fff]" : "text-[#667085]"
+          } ${open ? "rotate-180" : ""}`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label="Acciones de liquidacion"
+            onMouseEnter={clearTimer}
+            onMouseLeave={closeDelayed}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-60 rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            {confirmingDelete && selectedCount > 0 ? (
+              <div className="space-y-2.5 p-2">
+                <p className="text-xs font-medium text-[#101828]">
+                  ¿Eliminar {selectedCount} inversor(es)?
+                </p>
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => setConfirmingDelete(false)}
+                    className="cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => void handleConfirmDelete()}
+                    className="cursor-pointer rounded-lg bg-[#d92d20] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#b42318] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isDeleting ? "Eliminando..." : "Confirmar"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {selectedCount > 0 && (
+                  <>
+                    <p className="px-2.5 pt-1 pb-1 text-[10px] font-semibold tracking-wider text-[#98a2b3] uppercase">
+                      Seleccionados ({selectedCount})
+                    </p>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeImmediate();
+                        onMarcarPagado();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                      <span>Marcar como Pagado ({selectedCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        closeImmediate();
+                        onMarcarPendiente();
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                      <span>Marcar como Pendiente ({selectedCount})</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => setConfirmingDelete(true)}
+                      className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#b42318] transition-colors hover:bg-[#fef3f2]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5 shrink-0 text-[#b42318]" />
+                      <span>Eliminar seleccionados ({selectedCount})</span>
+                    </button>
+                    <div
+                      role="separator"
+                      className="my-1 border-t border-[#e4e7ec]"
+                    />
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeImmediate();
+                    onExportCsv();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#475467] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                  <span>Exportar nomina CSV</span>
+                </button>
+                <Link
+                  role="menuitem"
+                  href="/portal"
+                  onClick={() => closeImmediate()}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#475467] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                  <span>Abrir Portal Inversor</span>
+                </Link>
+                <div
+                  role="separator"
+                  className="my-1 border-t border-[#e4e7ec]"
+                />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeImmediate();
+                    onNuevoInversor();
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[#465fff] transition-colors hover:bg-[#ecf3ff]"
+                >
+                  <UserPlus className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                  <span>Nuevo inversor</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function InversorRowActionsMenu({
+  row,
+  onRegistrarPago,
+  onVerComprobante,
+  onEditarFicha,
+  onEliminar,
+}: {
+  row: GroupedInversorLiquidacion;
+  onRegistrarPago: (row: GroupedInversorLiquidacion) => void;
+  onVerComprobante: (row: GroupedInversorLiquidacion) => void;
+  onEditarFicha: (row: GroupedInversorLiquidacion) => void;
+  onEliminar: (row: GroupedInversorLiquidacion) => Promise<void>;
+}) {
+  const instanceId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [open, setOpen] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [position, setPosition] = useState<FloatingPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const clearTimer = useCallback(() => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  }, []);
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+    setPosition(computeAnchoredMenuPosition(trigger, menuRef.current, 196, 190));
+  }, []);
+
+  const openNow = useCallback(() => {
+    clearTimer();
+    notifyHoverOpen(instanceId);
+    updatePosition();
+    setOpen(true);
+  }, [clearTimer, instanceId, updatePosition]);
+
+  const closeImmediate = useCallback(() => {
+    clearTimer();
+    setOpen(false);
+    setConfirmingDelete(false);
+  }, [clearTimer]);
+
+  const closeDelayed = useCallback(() => {
+    if (confirmingDelete || isDeleting) return;
+    clearTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpen(false);
+      setConfirmingDelete(false);
+    }, HOVER_CLOSE_DELAY_MS);
+  }, [clearTimer, confirmingDelete, isDeleting]);
+
+  useHoverCloseOnOtherOpen(instanceId, closeImmediate);
+
+  useEffect(() => {
+    return () => clearTimer();
+  }, [clearTimer]);
+
+  useLayoutEffect(() => {
+    if (!open || typeof window === "undefined" || !menuRef.current) return;
+    updatePosition();
+  }, [open, confirmingDelete, updatePosition]);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        menuRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeImmediate();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeImmediate();
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      updatePosition();
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open, closeImmediate, updatePosition]);
+
+  const handleConfirmDelete = async () => {
+    if (isDeleting) return;
+    setIsDeleting(true);
+    try {
+      await onEliminar(row);
+    } finally {
+      setIsDeleting(false);
+      closeImmediate();
+    }
+  };
+
+  return (
+    <div
+      className="relative inline-flex"
+      onMouseEnter={openNow}
+      onMouseLeave={closeDelayed}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        data-table-portal="true"
+        type="button"
+        aria-label={`Acciones para ${row.nombre}`}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            closeImmediate();
+          } else {
+            openNow();
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            e.stopPropagation();
+            if (open) {
+              closeImmediate();
+            } else {
+              openNow();
+            }
+          }
+        }}
+        className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors focus:outline-none ${
+          open
+            ? "border-[#d0d5dd] bg-[#f9fafb] text-[#101828]"
+            : "border-[#e4e7ec] bg-white text-[#667085] hover:bg-[#f9fafb] hover:text-[#101828]"
+        }`}
+      >
+        <MoreVertical className="h-4 w-4" />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={menuRef}
+            data-table-portal="true"
+            role="menu"
+            onMouseEnter={clearTimer}
+            onMouseLeave={closeDelayed}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              minWidth: 196,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 rounded-xl border border-[#e4e7ec] bg-white py-1.5 shadow-theme-lg"
+          >
+            {confirmingDelete ? (
+              <div className="space-y-2.5 px-3 py-2">
+                <p className="max-w-[210px] text-xs font-medium text-[#101828]">
+                  ¿Eliminar a {row.nombre}?
+                </p>
+                <div className="flex items-center justify-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => setConfirmingDelete(false)}
+                    className="cursor-pointer rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1 text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isDeleting}
+                    onClick={() => void handleConfirmDelete()}
+                    className="cursor-pointer rounded-lg bg-[#d92d20] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#b42318] disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isDeleting ? "Eliminando..." : "Eliminar"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {row.estadoPago === "Pendiente" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      closeImmediate();
+                      onRegistrarPago(row);
+                    }}
+                    className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#465fff] transition-colors hover:bg-[#ecf3ff] hover:text-[#3641f5]"
+                  >
+                    <Wallet className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                    <span className="truncate">Registrar pago</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeImmediate();
+                    onVerComprobante(row);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                >
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                  <span className="truncate">Ver comprobante</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeImmediate();
+                    onEditarFicha(row);
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                >
+                  <Pencil className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                  <span className="truncate">Editar ficha</span>
+                </button>
+                <Link
+                  role="menuitem"
+                  href={`/inversores/${row.id}`}
+                  onClick={() => closeImmediate()}
+                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] hover:text-[#101828]"
+                >
+                  <User className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+                  <span className="truncate">Ver ficha</span>
+                </Link>
+                <div
+                  role="separator"
+                  className="my-1 border-t border-[#e4e7ec]"
+                />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => setConfirmingDelete(true)}
+                  className="flex w-full cursor-pointer items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium text-[#b42318] transition-colors hover:bg-[#fef3f2]"
+                >
+                  <Trash2 className="h-3.5 w-3.5 shrink-0 text-[#b42318]" />
+                  <span className="truncate">Eliminar</span>
+                </button>
+              </>
+            )}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+interface DeptoDisponibleOption {
+  codigo: string;
+  disponible: number;
+}
+
 interface UnidadHoverCellProps {
-  row: InversorLiquidacion;
+  row: GroupedInversorLiquidacion;
   investorEntries: InversorLiquidacion[];
   knownUnitCodes: Set<string>;
-  deptosDisponibles: string[];
+  deptosDisponibles: DeptoDisponibleOption[];
+  totalUnitsCount: number;
   onAddUnidad: (params: { unidadCode: string; fraccionPct: number }) => void;
+  onRemoveUnidad: (
+    entry: InversorLiquidacion,
+    codigo: string,
+  ) => Promise<void> | void;
 }
 
 function UnidadHoverCell({
@@ -271,13 +1254,17 @@ function UnidadHoverCell({
   investorEntries,
   knownUnitCodes,
   deptosDisponibles,
+  totalUnitsCount,
   onAddUnidad,
+  onRemoveUnidad,
 }: UnidadHoverCellProps) {
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [isAddingUnidad, setIsAddingUnidad] = useState(false);
+  const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
+  const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [selectedUnidad, setSelectedUnidad] = useState<string>("");
   const [fraccionInput, setFraccionInput] = useState<string>("50");
   const [position, setPosition] = useState<FloatingPosition>({
@@ -286,21 +1273,74 @@ function UnidadHoverCell({
     openUpward: false,
   });
 
-  const orderedDeptos = useMemo(() => {
-    const owned = new Set<string>();
+  const unitRows = useMemo(() => {
+    const rows: Array<{
+      rowKey: string;
+      entry: InversorLiquidacion;
+      codigo: string;
+      hasLink: boolean;
+      fraction: number | null;
+      poolPct: number;
+    }> = [];
+
     for (const entry of investorEntries) {
-      for (const code of extractUnidadCodes(entry.unidad, knownUnitCodes)) {
-        owned.add(code);
+      const codes = extractUnidadCodes(entry.unidad, knownUnitCodes);
+      if (codes.length > 0) {
+        for (const codigo of codes) {
+          const parts =
+            codes.length > 1
+              ? parseInvestorUnidadParts(entry.unidad, [{ codigo }])
+              : [];
+          const fraction =
+            parts.length > 0
+              ? parts[0].fractionPct
+              : extractFractionPercent(entry.unidad);
+          const poolPct =
+            codes.length > 1 && fraction !== null
+              ? computeUnitShareInPool(fraction, true, totalUnitsCount)
+              : entry.porcentaje;
+
+          rows.push({
+            rowKey: `${entry.id}:${codigo}`,
+            entry,
+            codigo,
+            hasLink: true,
+            fraction,
+            poolPct,
+          });
+        }
+      } else {
+        rows.push({
+          rowKey: `${entry.id}:${entry.unidad}`,
+          entry,
+          codigo: entry.unidad,
+          hasLink: false,
+          fraction: extractFractionPercent(entry.unidad),
+          poolPct: entry.porcentaje,
+        });
       }
     }
-    const notOwned = deptosDisponibles.filter((d) => !owned.has(d));
-    const alreadyOwned = deptosDisponibles.filter((d) => owned.has(d));
-    return [...notOwned, ...alreadyOwned];
-  }, [deptosDisponibles, investorEntries, knownUnitCodes]);
+
+    return rows;
+  }, [investorEntries, knownUnitCodes, totalUnitsCount]);
+
+  const selectableDeptos = useMemo(() => {
+    return deptosDisponibles
+      .filter((d) => d.disponible > 0)
+      .slice()
+      .sort((a, b) =>
+        a.codigo.localeCompare(b.codigo, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+  }, [deptosDisponibles]);
 
   const close = useCallback(() => {
     setOpen(false);
     setIsAddingUnidad(false);
+    setConfirmRemoveKey(null);
+    setRemovingKey(null);
   }, []);
   useHoverCloseOnOtherOpen(instanceId, close);
 
@@ -318,7 +1358,7 @@ function UnidadHoverCell({
     const margin = 8 / zoom;
 
     const tooltipWidth = tooltipRef.current?.offsetWidth ?? 264;
-    const estimatedHeight = 84 + investorEntries.length * 40;
+    const estimatedHeight = 84 + unitRows.length * 44;
     const tooltipHeight = tooltipRef.current?.offsetHeight ?? estimatedHeight;
 
     const spaceBelow = viewportHeight - triggerBottom - margin;
@@ -346,12 +1386,12 @@ function UnidadHoverCell({
       }
       return { top, left, openUpward };
     });
-  }, [investorEntries.length]);
+  }, [unitRows.length]);
 
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
-  }, [open, isAddingUnidad, investorEntries.length, updatePosition]);
+  }, [open, isAddingUnidad, confirmRemoveKey, unitRows.length, updatePosition]);
 
   useEffect(() => {
     if (!open) return;
@@ -363,13 +1403,20 @@ function UnidadHoverCell({
       ) {
         return;
       }
-      setOpen(false);
-      setIsAddingUnidad(false);
+      close();
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setOpen(false);
-        setIsAddingUnidad(false);
+        if (confirmRemoveKey !== null) {
+          setConfirmRemoveKey(null);
+          return;
+        }
+        if (isAddingUnidad) {
+          setIsAddingUnidad(false);
+          return;
+        }
+        close();
+        triggerRef.current?.focus();
       }
     };
     const handleReposition = () => updatePosition();
@@ -384,13 +1431,12 @@ function UnidadHoverCell({
       window.removeEventListener("scroll", handleReposition, true);
       window.removeEventListener("resize", handleReposition);
     };
-  }, [open, updatePosition]);
+  }, [open, isAddingUnidad, confirmRemoveKey, close, updatePosition]);
 
   const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
     if (open) {
-      setOpen(false);
-      setIsAddingUnidad(false);
+      close();
       return;
     }
     notifyHoverOpen(instanceId);
@@ -400,24 +1446,57 @@ function UnidadHoverCell({
 
   const handleOpenAddForm = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    setSelectedUnidad(orderedDeptos[0] ?? "");
-    setFraccionInput("50");
+    const firstDepto = selectableDeptos[0];
+    setSelectedUnidad(firstDepto?.codigo ?? "");
+    setFraccionInput(
+      firstDepto ? String(Math.min(50, firstDepto.disponible)) : "",
+    );
+    setConfirmRemoveKey(null);
     setIsAddingUnidad(true);
   };
 
+  const handleConfirmRemove = async (
+    rowKey: string,
+    entry: InversorLiquidacion,
+    codigo: string,
+  ) => {
+    setRemovingKey(rowKey);
+    try {
+      await onRemoveUnidad(entry, codigo);
+    } finally {
+      setRemovingKey(null);
+      setConfirmRemoveKey(null);
+    }
+  };
+
+  const selectedDeptoOption = useMemo(
+    () => selectableDeptos.find((d) => d.codigo === selectedUnidad) ?? null,
+    [selectableDeptos, selectedUnidad],
+  );
+  const maxDisponible = selectedDeptoOption?.disponible ?? 0;
+  const minFraccion = maxDisponible > 0 && maxDisponible < 1 ? 0.01 : 1;
+
   const parsedFraccion = Number(fraccionInput.replace(",", "."));
+  const exceedsDisponible =
+    Number.isFinite(parsedFraccion) && parsedFraccion > maxDisponible;
   const validFraccion =
-    Number.isFinite(parsedFraccion) && parsedFraccion >= 1 && parsedFraccion <= 100;
+    selectedDeptoOption !== null &&
+    Number.isFinite(parsedFraccion) &&
+    parsedFraccion >= minFraccion &&
+    parsedFraccion <= maxDisponible;
   const clampedFraccion = validFraccion ? parsedFraccion : 0;
-  const poolImpactStr = (
-    (clampedFraccion / 100) *
-    (100 / Math.max(1, deptosDisponibles.length))
+  const poolImpactStr = computeUnitShareInPool(
+    clampedFraccion,
+    true,
+    totalUnitsCount,
   ).toFixed(2);
 
   const handleConfirmAdd = (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (!selectedUnidad || !validFraccion) return;
+    if (!selectedUnidad || !validFraccion || parsedFraccion > maxDisponible) {
+      return;
+    }
     onAddUnidad({
       unidadCode: selectedUnidad,
       fraccionPct: parsedFraccion,
@@ -425,11 +1504,11 @@ function UnidadHoverCell({
     setIsAddingUnidad(false);
   };
 
-  const extraCount = Math.max(0, investorEntries.length - 1);
-  const totalPorcentaje = investorEntries.reduce(
-    (sum, e) => sum + e.porcentaje,
-    0,
-  );
+  const unitCount = unitRows.length;
+  const totalPorcentaje =
+    Math.round(
+      investorEntries.reduce((sum, e) => sum + e.porcentaje, 0) * 100,
+    ) / 100;
 
   return (
     <div className="inline-block">
@@ -439,18 +1518,18 @@ function UnidadHoverCell({
         onClick={handleToggle}
         aria-haspopup="dialog"
         aria-expanded={open}
-        className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+        className={`inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors focus:outline-none ${
           open
-            ? "border-[#c7d7fe] bg-[#ecf3ff] text-[#344054]"
-            : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#d0d5dd] hover:bg-white"
+            ? "border-[#465fff] bg-[#ecf3ff] text-[#465fff]"
+            : "border-[#e4e7ec] bg-[#f9fafb] text-[#344054] hover:border-[#cfd5e2] hover:bg-white"
         }`}
       >
-        <span>{row.unidad}</span>
-        {extraCount > 0 && (
-          <span className="rounded-full bg-[#f2f4f7] px-1.5 py-0.5 text-[10px] font-medium text-[#475467]">
-            +{extraCount}
-          </span>
-        )}
+        <Building2
+          className={`h-3.5 w-3.5 ${open ? "text-[#465fff]" : "text-[#667085]"}`}
+        />
+        <span>
+          {unitCount} {unitCount === 1 ? "unidad" : "unidades"}
+        </span>
       </button>
 
       {open &&
@@ -467,80 +1546,100 @@ function UnidadHoverCell({
               top: position.top,
               left: position.left,
               transform: position.openUpward ? "translateY(-100%)" : undefined,
-              zIndex: 60,
-              width: 264,
             }}
-            className="rounded-xl border border-[#e4e7ec] bg-white px-3.5 py-3 shadow-theme-lg"
+            className="z-[60] min-w-[260px] max-w-[320px] rounded-xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg"
           >
-            <div className="flex items-center justify-between gap-2 border-b border-[#e4e7ec] pb-2">
-              <p className="truncate text-xs font-medium text-[#101828]">
-                {row.nombre}
-              </p>
-              <span className="shrink-0 text-[11px] text-[#667085]">
-                {investorEntries.length}{" "}
-                {investorEntries.length === 1 ? "unidad" : "unidades"}
+            <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#f2f4f7] pb-1.5 text-[11px] font-medium text-[#667085]">
+              <span className="truncate text-[#101828]">{row.nombre}</span>
+              <span className="shrink-0">
+                {unitCount} {unitCount === 1 ? "unidad" : "unidades"}
               </span>
             </div>
 
-            <div className="divide-y divide-[#f2f4f7]">
-              {investorEntries.map((entry) => {
-                const codes = extractUnidadCodes(entry.unidad, knownUnitCodes);
-                const fraction = extractFractionPercent(entry.unidad);
-                const isCurrent = entry.id === row.id;
-
-                return (
+            <div className="space-y-1">
+              {unitRows.map(({ rowKey, entry, codigo, hasLink, fraction, poolPct }) =>
+                confirmRemoveKey === rowKey ? (
                   <div
-                    key={entry.id}
-                    className="flex items-center justify-between gap-3 py-2 text-xs"
+                    key={rowKey}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-[#fecdca] bg-[#fef3f2]/70 px-2 py-1.5 text-xs"
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {isCurrent && investorEntries.length > 1 && (
-                          <span
-                            title="Unidad actual"
-                            className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#465fff]"
-                          />
-                        )}
-                        {codes.length > 0 ? (
-                          codes.map((code) => (
-                            <Link
-                              key={code}
-                              href={`/unidades/${code}`}
-                              onClick={() => setOpen(false)}
-                              className={`inline-flex items-center gap-0.5 font-medium hover:underline ${
-                                isCurrent ? "text-[#465fff]" : "text-[#101828]"
-                              }`}
-                            >
-                              {code}
-                              <ExternalLink className="h-2.5 w-2.5 text-[#98a2b3]" />
-                            </Link>
-                          ))
-                        ) : (
-                          <span
-                            className={`font-medium ${
-                              isCurrent ? "text-[#465fff]" : "text-[#101828]"
-                            }`}
-                          >
-                            {entry.unidad}
-                          </span>
-                        )}
-                      </div>
+                    <span className="min-w-0 truncate font-medium text-[#b42318]">
+                      ¿Quitar?
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={removingKey === rowKey}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleConfirmRemove(rowKey, entry, codigo);
+                        }}
+                        className="cursor-pointer rounded-md bg-[#d92d20] px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-[#b42318] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {removingKey === rowKey ? "..." : "Quitar"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingKey === rowKey}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmRemoveKey(null);
+                        }}
+                        className="cursor-pointer rounded-md border border-[#e4e7ec] bg-white px-2 py-0.5 text-[11px] font-medium text-[#344054] transition-colors hover:bg-[#f9fafb] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    key={rowKey}
+                    className="group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors hover:bg-[#f9fafb]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      {hasLink ? (
+                        <Link
+                          href={`/unidades/${codigo}`}
+                          onClick={() => close()}
+                          className="inline-flex items-center gap-1 font-medium text-[#101828] transition-colors group-hover:text-[#465fff]"
+                        >
+                          <span>{codigo}</span>
+                          <ExternalLink className="h-2.5 w-2.5 text-[#98a2b3]" />
+                        </Link>
+                      ) : (
+                        <p className="truncate font-medium text-[#101828]">
+                          {codigo}
+                        </p>
+                      )}
                       {fraction !== null && (
-                        <p className="mt-0.5 text-[11px] text-[#667085]">
+                        <p className="text-[11px] text-[#667085]">
                           {formatPct(fraction)}% de la unidad
                         </p>
                       )}
                     </div>
-                    <span className="shrink-0 tabular-nums font-medium text-[#101828]">
-                      {formatPct(entry.porcentaje)}%
+                    <span className="shrink-0 rounded-md border border-[#e4e7ec] bg-[#f9fafb] px-1.5 py-0.5 text-[11px] font-medium text-[#344054] tabular-nums">
+                      {formatPct(poolPct)}% pool
                     </span>
+                    <button
+                      type="button"
+                      aria-label={`Quitar unidad ${codigo} de ${row.nombre}`}
+                      title="Quitar unidad"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsAddingUnidad(false);
+                        setConfirmRemoveKey(rowKey);
+                      }}
+                      className="shrink-0 cursor-pointer rounded-md p-1 text-[#98a2b3] transition-colors hover:bg-[#fef3f2] hover:text-[#b42318]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
                   </div>
-                );
-              })}
+                ),
+              )}
             </div>
 
-            {investorEntries.length > 1 && (
-              <div className="flex items-center justify-between border-t border-[#e4e7ec] pt-2 text-[11px]">
+            {unitRows.length > 1 && (
+              <div className="mt-2 flex items-center justify-between border-t border-[#f2f4f7] pt-2 text-[11px]">
                 <span className="text-[#667085]">Total en el pool</span>
                 <span className="tabular-nums font-medium text-[#101828]">
                   {formatPct(totalPorcentaje)}%
@@ -548,74 +1647,109 @@ function UnidadHoverCell({
               </div>
             )}
 
-            {deptosDisponibles.length > 0 && (
-              <div className="mt-2 border-t border-[#e4e7ec] pt-2">
-                {!isAddingUnidad ? (
-                  <button
-                    type="button"
-                    onClick={handleOpenAddForm}
-                    className="cursor-pointer text-xs font-medium text-[#465fff] hover:text-[#3641f5]"
-                  >
-                    + Agregar unidad
-                  </button>
-                ) : (
-                  <form onSubmit={handleConfirmAdd} className="space-y-2">
-                    <div className="flex items-center gap-1.5">
-                      <select
-                        aria-label="Unidad a agregar"
-                        value={selectedUnidad}
-                        onChange={(e) => setSelectedUnidad(e.target.value)}
-                        className="h-7 min-w-0 flex-1 rounded-md border border-[#d0d5dd] bg-white px-2 text-xs text-[#101828] outline-none focus:border-[#465fff]"
-                      >
-                        {orderedDeptos.map((depto) => (
-                          <option key={depto} value={depto}>
-                            {depto}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex h-7 w-20 shrink-0 items-center rounded-md border border-[#d0d5dd] bg-white px-2 focus-within:border-[#465fff]">
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          step="any"
-                          aria-label="Porcentaje de la unidad"
-                          value={fraccionInput}
-                          onChange={(e) => setFraccionInput(e.target.value)}
-                          className="w-full min-w-0 border-0 bg-transparent p-0 text-right font-mono text-xs text-[#101828] outline-none"
-                        />
-                        <span className="ml-1 text-[11px] text-[#667085]">%</span>
-                      </div>
+            <div className="mt-2 border-t border-[#f2f4f7] pt-2">
+              {selectableDeptos.length === 0 ? (
+                <p className="text-[11px] text-[#667085]">
+                  No hay unidades con porcentaje disponible
+                </p>
+              ) : !isAddingUnidad ? (
+                <button
+                  type="button"
+                  onClick={handleOpenAddForm}
+                  className="cursor-pointer text-xs font-medium text-[#465fff] hover:text-[#3641f5]"
+                >
+                  + Agregar unidad
+                </button>
+              ) : (
+                <form onSubmit={handleConfirmAdd} className="space-y-2">
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="Unidad a agregar"
+                      value={selectedUnidad}
+                      onChange={(e) => {
+                        const nextCodigo = e.target.value;
+                        setSelectedUnidad(nextCodigo);
+                        const nextOption = selectableDeptos.find(
+                          (d) => d.codigo === nextCodigo,
+                        );
+                        if (nextOption) {
+                          setFraccionInput(
+                            String(Math.min(50, nextOption.disponible)),
+                          );
+                        }
+                      }}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-[#d0d5dd] bg-white px-2 text-xs text-[#101828] outline-none focus:border-[#465fff]"
+                    >
+                      {selectableDeptos.map((depto) => (
+                        <option key={depto.codigo} value={depto.codigo}>
+                          {depto.codigo} · {depto.disponible}% disp.
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex h-7 w-20 shrink-0 items-center rounded-md border border-[#d0d5dd] bg-white px-2 focus-within:border-[#465fff]">
+                      <input
+                        type="number"
+                        min={minFraccion}
+                        max={maxDisponible}
+                        step="any"
+                        aria-label="Porcentaje de la unidad"
+                        value={fraccionInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          if (raw === "") {
+                            setFraccionInput("");
+                            return;
+                          }
+                          const num = Number(raw.replace(",", "."));
+                          if (
+                            Number.isFinite(num) &&
+                            maxDisponible > 0 &&
+                            num > maxDisponible
+                          ) {
+                            setFraccionInput(String(maxDisponible));
+                            return;
+                          }
+                          setFraccionInput(raw);
+                        }}
+                        className="w-full min-w-0 border-0 bg-transparent p-0 text-right font-mono text-xs text-[#101828] outline-none"
+                      />
+                      <span className="ml-1 text-[11px] text-[#667085]">%</span>
                     </div>
+                  </div>
 
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="tabular-nums text-[11px] text-[#667085]">
-                        {poolImpactStr}% pool
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setIsAddingUnidad(false);
-                          }}
-                          className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-[#667085] hover:bg-[#f2f4f7] hover:text-[#344054]"
-                        >
-                          Cancelar
-                        </button>
-                        <button
-                          type="submit"
-                          disabled={!selectedUnidad || !validFraccion}
-                          className="cursor-pointer rounded-md bg-[#465fff] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3641f5] disabled:cursor-not-allowed disabled:opacity-50"
-                        >
-                          Agregar
-                        </button>
-                      </div>
+                  {exceedsDisponible && (
+                    <p className="text-[11px] text-[#d92d20]">
+                      Máximo disponible: {maxDisponible}%
+                    </p>
+                  )}
+
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="tabular-nums text-[11px] text-[#667085]">
+                      {poolImpactStr}% pool
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setIsAddingUnidad(false);
+                        }}
+                        className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-[#667085] hover:bg-[#f2f4f7] hover:text-[#344054]"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!selectedUnidad || !validFraccion}
+                        className="cursor-pointer rounded-md bg-[#465fff] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#3641f5] disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Agregar
+                      </button>
                     </div>
-                  </form>
-                )}
-              </div>
-            )}
+                  </div>
+                </form>
+              )}
+            </div>
           </div>,
           document.body,
         )}
@@ -624,7 +1758,7 @@ function UnidadHoverCell({
 }
 
 interface PorcentajeCellProps {
-  row: InversorLiquidacion;
+  row: GroupedInversorLiquidacion;
   investorEntries: InversorLiquidacion[];
   activeUnitsCount: number;
   onSavePorcentaje: (inversorId: string, porcentaje: number) => void;
@@ -679,8 +1813,8 @@ function PorcentajeCell({
     const trigger = triggerRef.current;
     if (!trigger || typeof window === "undefined") return;
     const rect = trigger.getBoundingClientRect();
-    const tooltipWidth = 272;
-    const estimatedHeight = investorEntries.length > 1 ? 156 : 124;
+    const tooltipWidth = 288;
+    const estimatedHeight = 104 + investorEntries.length * 24;
     const spaceBelow = window.innerHeight - rect.bottom;
     const openUpward =
       spaceBelow < estimatedHeight + POPOVER_GAP && rect.top > estimatedHeight;
@@ -717,18 +1851,23 @@ function PorcentajeCell({
     };
   }, [openTooltip, updatePosition]);
 
+  const canEditInline = investorEntries.length === 1;
+
   const startEditing = () => {
+    if (!canEditInline) return;
     closeImmediate();
-    setDraft(String(row.porcentaje));
+    setDraft(String(investorEntries[0].porcentaje));
     setEditing(true);
   };
 
   const commitEdit = () => {
     const parsed = Number(draft.replace(",", "."));
     setEditing(false);
+    if (!canEditInline) return;
+    const targetEntry = investorEntries[0];
     if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 100) {
-      if (parsed !== row.porcentaje) {
-        onSavePorcentaje(row.id, parsed);
+      if (parsed !== targetEntry.porcentaje) {
+        onSavePorcentaje(targetEntry.id, parsed);
       }
     }
   };
@@ -767,11 +1906,10 @@ function PorcentajeCell({
   }
 
   const perUnitPct = activeUnitsCount > 0 ? 100 / activeUnitsCount : 0;
-  const fraction = extractFractionPercent(row.unidad);
-  const totalConsolidated = investorEntries.reduce(
-    (sum, e) => sum + e.porcentaje,
-    0,
-  );
+  const totalConsolidated =
+    Math.round(
+      investorEntries.reduce((sum, e) => sum + e.porcentaje, 0) * 100,
+    ) / 100;
 
   return (
     <div className="inline-flex justify-start">
@@ -781,11 +1919,21 @@ function PorcentajeCell({
         onClick={startEditing}
         onMouseEnter={openNow}
         onMouseLeave={closeDelayed}
-        title="Click para editar porcentaje"
-        className="group inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-sm font-medium text-[#101828] transition-colors hover:bg-[#ecf3ff] hover:text-[#465fff]"
+        title={
+          canEditInline
+            ? "Click para editar porcentaje"
+            : "Desglose de participacion por unidad"
+        }
+        className={`group inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-sm font-medium text-[#101828] transition-colors ${
+          canEditInline
+            ? "cursor-pointer hover:bg-[#ecf3ff] hover:text-[#465fff]"
+            : "cursor-default hover:bg-[#f9fafb]"
+        }`}
       >
         <span>{formatPct(row.porcentaje)}%</span>
-        <Pencil className="h-3 w-3 text-[#98a2b3] opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-[#465fff]" />
+        {canEditInline && (
+          <Pencil className="h-3 w-3 text-[#98a2b3] opacity-0 transition-opacity group-hover:opacity-100 group-hover:text-[#465fff]" />
+        )}
       </button>
 
       {openTooltip &&
@@ -800,7 +1948,7 @@ function PorcentajeCell({
               left: position.left,
               transform: position.openUpward ? "translateY(-100%)" : undefined,
               zIndex: 60,
-              width: 272,
+              width: 288,
             }}
             className="rounded-xl border border-[#e4e7ec] bg-white p-3 text-left shadow-theme-lg"
           >
@@ -815,27 +1963,41 @@ function PorcentajeCell({
                   c/u
                 </span>
               </div>
-              <div className="flex items-center justify-between gap-2 text-[#667085]">
-                <span>Fraccion en unidad</span>
-                <span className="font-medium text-[#344054]">
-                  {fraction !== null
-                    ? `${formatPct(fraction)}% → ${formatPct(row.porcentaje)}% del pool`
-                    : `${formatPct(row.porcentaje)}% del pool`}
-                </span>
+              <div className="space-y-1 border-t border-[#f2f4f7] pt-1.5">
+                {investorEntries.map((entry) => {
+                  const fraction = extractFractionPercent(entry.unidad);
+                  return (
+                    <div
+                      key={entry.id}
+                      className="flex items-center justify-between gap-2 text-[#667085]"
+                    >
+                      <span className="truncate text-[#344054]">
+                        {entry.unidad}
+                      </span>
+                      <span className="shrink-0 tabular-nums font-medium text-[#344054]">
+                        {fraction !== null
+                          ? `${formatPct(fraction)}% → ${formatPct(entry.porcentaje)}%`
+                          : `${formatPct(entry.porcentaje)}%`}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               {investorEntries.length > 1 && (
                 <div className="flex items-center justify-between gap-2 border-t border-[#e4e7ec] pt-1.5 text-[#101828]">
                   <span className="text-[#667085]">
                     Consolidado ({investorEntries.length} unid.)
                   </span>
-                  <span className="font-medium text-[#465fff]">
+                  <span className="tabular-nums font-medium text-[#465fff]">
                     {formatPct(totalConsolidated)}% total en el pool
                   </span>
                 </div>
               )}
             </div>
             <p className="mt-2 border-t border-[#f2f4f7] pt-1.5 text-[11px] text-[#98a2b3]">
-              Click en el valor para editar inline
+              {canEditInline
+                ? "Click en el valor para editar inline"
+                : "Edita cada unidad desde su ficha"}
             </p>
           </div>,
           document.body,
@@ -857,17 +2019,35 @@ export default function LiquidacionPage() {
     actualizarPorcentajeInversor,
     registrarPagoInversor,
     cambiarEstadoPagoInversor,
+    eliminarInversores,
   } = useSurData();
+
+  const totalSubscribedUnits = useMemo(() => {
+    const subscribed = computeTotalSubscribedUnits(
+      inversoresLiquidacion,
+      unidadesDetalleActual,
+    );
+    return subscribed > 0 ? subscribed : desarrolloActual.deptos.length;
+  }, [
+    inversoresLiquidacion,
+    unidadesDetalleActual,
+    desarrolloActual.deptos.length,
+  ]);
 
   const [activeTab, setActiveTab] = useState<string>("todos");
   const [searchValue, setSearchValue] = useState<string>("");
   const [bancoFilter, setBancoFilter] = useState<string>("");
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toastVariant, setToastVariant] =
+    useState<FloatingToastVariant>("success");
+  const [selectedInversorIds, setSelectedInversorIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const tableContainerRef = useRef<HTMLDivElement>(null);
 
   // Modal Registrar Pago
-  const [pagoTarget, setPagoTarget] = useState<InversorLiquidacion | null>(
-    null,
-  );
+  const [pagoTarget, setPagoTarget] =
+    useState<GroupedInversorLiquidacion | null>(null);
   const [pagoBanco, setPagoBanco] = useState<string>("");
   const [pagoTxn, setPagoTxn] = useState<string>("");
   const [pagoFecha, setPagoFecha] = useState<string>(() =>
@@ -876,7 +2056,16 @@ export default function LiquidacionPage() {
 
   // Modal Comprobante
   const [comprobanteTarget, setComprobanteTarget] =
-    useState<InversorLiquidacion | null>(null);
+    useState<GroupedInversorLiquidacion | null>(null);
+
+  // Modal Notificacion Rapida
+  const [quickNotifyState, setQuickNotifyState] = useState<{
+    channel: "mail" | "whatsapp";
+    recipients: QuickNotifyRecipient[];
+    contextLabel?: string;
+    defaultSubject: string;
+    defaultMessage: string;
+  } | null>(null);
 
   // Inline Nuevo / Editar Inversor
   const DRAFT_INVERSOR_ID = "__draft_inversor__";
@@ -886,15 +2075,220 @@ export default function LiquidacionPage() {
   const [invEmail, setInvEmail] = useState<string>("");
   const [invCuit, setInvCuit] = useState<string>("");
   const [invUnidad, setInvUnidad] = useState<string>("");
+  const [draftUnits, setDraftUnits] = useState<
+    Array<{ codigo: string; fractionPct: number }>
+  >([]);
   const [invPorcentaje, setInvPorcentaje] = useState<string>("");
   const [invBanco, setInvBanco] = useState<string>("");
   const [invCbu, setInvCbu] = useState<string>("");
   const [invError, setInvError] = useState<string | null>(null);
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(null), 4000);
-  };
+  const showToast = useCallback(
+    (msg: string, variant: FloatingToastVariant = "success") => {
+      setToastVariant(variant);
+      setToastMsg(msg);
+      setTimeout(() => setToastMsg(null), 4000);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (
+      selectedInversorIds.size === 0 ||
+      pagoTarget !== null ||
+      comprobanteTarget !== null ||
+      quickNotifyState !== null
+    ) {
+      return;
+    }
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tableContainerRef.current?.contains(target)) return;
+      const targetElement =
+        target instanceof Element ? target : target.parentElement;
+      if (targetElement?.closest('[data-table-portal="true"]')) return;
+      setSelectedInversorIds(new Set());
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        document.querySelector(
+          '[data-table-portal="true"], [role="dialog"][aria-modal="true"]',
+        )
+      ) {
+        return;
+      }
+      setSelectedInversorIds(new Set());
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [comprobanteTarget, pagoTarget, quickNotifyState, selectedInversorIds.size]);
+
+  const groupedInversores = useMemo<GroupedInversorLiquidacion[]>(() => {
+    const groups = new Map<string, InversorLiquidacion[]>();
+    for (const inv of inversoresLiquidacion) {
+      const key = getInvestorGroupKey(inv);
+      const list = groups.get(key) ?? [];
+      list.push(inv);
+      groups.set(key, list);
+    }
+
+    const result: GroupedInversorLiquidacion[] = [];
+    for (const entries of groups.values()) {
+      const primary = entries[0];
+      const inversorIds = entries.map((e) => e.id);
+      const unidades = entries.map((e) => e.unidad).filter(Boolean);
+      const totalPorcentaje =
+        Math.round(entries.reduce((sum, e) => sum + e.porcentaje, 0) * 100) /
+        100;
+      const totalMonto = entries.reduce((sum, e) => sum + e.montoLiquidar, 0);
+      const allPagado =
+        entries.length > 0 && entries.every((e) => e.estadoPago === "Pagado");
+      const estadoPago: EstadoPagoInversor = allPagado ? "Pagado" : "Pendiente";
+      const paidWithTxn = allPagado
+        ? entries.find((e) => e.codigoTxn)
+        : undefined;
+
+      result.push({
+        ...primary,
+        porcentaje: totalPorcentaje,
+        montoLiquidar: totalMonto,
+        unidad: unidades.join(", "),
+        estadoPago,
+        codigoTxn: allPagado ? (paidWithTxn?.codigoTxn ?? null) : null,
+        fechaPago: allPagado ? (paidWithTxn?.fechaPago ?? null) : null,
+        inversorIds,
+        entries,
+        unidades,
+      });
+    }
+    return result;
+  }, [inversoresLiquidacion]);
+
+  const selectedRows = useMemo(
+    () =>
+      groupedInversores.filter(
+        (g) => selectedInversorIds.has(g.id) && g.id !== DRAFT_INVERSOR_ID,
+      ),
+    [groupedInversores, selectedInversorIds],
+  );
+  const selectedCount = selectedRows.length;
+
+  const handleBulkEstadoChange = useCallback(
+    (nuevoEstado: EstadoPagoInversor) => {
+      const targetIds = selectedRows.flatMap((row) => row.inversorIds);
+      if (targetIds.length === 0) return;
+
+      for (const id of targetIds) {
+        cambiarEstadoPagoInversor(id, nuevoEstado);
+      }
+
+      setSelectedInversorIds(new Set());
+      const estadoLabel =
+        nuevoEstado === "Pagado" ? "Transferido" : "Pendiente";
+      showToast(
+        selectedRows.length === 1
+          ? `Estado de pago cambiado a ${estadoLabel}.`
+          : `Se actualizaron ${selectedRows.length} inversores a ${estadoLabel}.`,
+      );
+    },
+    [cambiarEstadoPagoInversor, selectedRows, showToast],
+  );
+
+  const handleBulkEliminarSeleccionados = useCallback(async () => {
+    const targetIds = selectedRows.flatMap((row) => row.inversorIds);
+    if (targetIds.length === 0) return;
+
+    const result = await eliminarInversores(targetIds);
+    if (result.ok) {
+      setSelectedInversorIds(new Set());
+      showToast(
+        selectedRows.length === 1
+          ? `Inversor ${selectedRows[0].nombre} eliminado.`
+          : `Se eliminaron ${selectedRows.length} inversores.`,
+      );
+    } else {
+      showToast(
+        result.error ?? "No se pudieron eliminar los inversores seleccionados.",
+        "error",
+      );
+    }
+  }, [eliminarInversores, selectedRows, showToast]);
+
+  const handleEliminarRow = useCallback(
+    async (row: GroupedInversorLiquidacion) => {
+      const result = await eliminarInversores(row.inversorIds);
+      setSelectedInversorIds((prev) => {
+        if (!prev.has(row.id)) return prev;
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
+      });
+      if (result.ok) {
+        showToast(`Inversor ${row.nombre} eliminado.`);
+      } else {
+        showToast(
+          result.error ?? `No se pudo eliminar a ${row.nombre}.`,
+          "error",
+        );
+      }
+    },
+    [eliminarInversores, showToast],
+  );
+
+  const handleRemoveUnidadFromInversor = useCallback(
+    async (entry: InversorLiquidacion, codigo: string) => {
+      const segments = entry.unidad
+        .split(/[+,;]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const remainingSegments = segments.filter(
+        (seg) => !matchesUnidadCode(seg, codigo),
+      );
+
+      if (remainingSegments.length === 0) {
+        const res = await eliminarInversores([entry.id]);
+        if (!res.ok) {
+          showToast(
+            res.error ??
+              `No se pudo quitar la unidad ${codigo} de ${entry.nombre}.`,
+            "error",
+          );
+          return;
+        }
+        showToast(`Unidad ${codigo} quitada de ${entry.nombre}.`);
+        return;
+      }
+
+      const nextUnidad = remainingSegments.join(" + ");
+      const { displayPct } = computeEffectivePoolPct(
+        { unidad: nextUnidad, porcentaje: entry.porcentaje },
+        desarrolloActual.deptos.map((d) => ({ codigo: d })),
+        totalSubscribedUnits,
+      );
+
+      actualizarInversor(entry.id, {
+        unidad: nextUnidad,
+        porcentaje: displayPct,
+      });
+      showToast(`Unidad ${codigo} quitada de ${entry.nombre}.`);
+    },
+    [
+      actualizarInversor,
+      desarrolloActual.deptos,
+      eliminarInversores,
+      showToast,
+      totalSubscribedUnits,
+    ],
+  );
 
   const knownUnitCodes = useMemo(
     () => new Set(unidadesDetalleActual.map((u) => u.codigo.toUpperCase())),
@@ -908,63 +2302,219 @@ export default function LiquidacionPage() {
     [unidadesDetalleActual],
   );
 
-  const inversoresPorNombre = useMemo(() => {
-    const map = new Map<string, InversorLiquidacion[]>();
+  const deptosDisponibles = useMemo<DeptoDisponibleOption[]>(() => {
+    const ocupadoPorUnidad = new Map<string, number>();
+    const unitCandidates =
+      unidadesDetalleActual.length > 0
+        ? unidadesDetalleActual
+        : desarrolloActual.deptos.map((codigo) => ({ codigo }));
+
     for (const inv of inversoresLiquidacion) {
-      const key = inv.nombre.trim().toLowerCase();
-      const list = map.get(key) ?? [];
-      list.push(inv);
-      map.set(key, list);
+      const parts = parseInvestorUnidadParts(inv.unidad, unitCandidates);
+      for (const part of parts) {
+        const key = part.codigo.trim().toUpperCase();
+        ocupadoPorUnidad.set(
+          key,
+          (ocupadoPorUnidad.get(key) ?? 0) + part.fractionPct,
+        );
+      }
     }
-    return map;
-  }, [inversoresLiquidacion]);
+
+    return desarrolloActual.deptos
+      .map((codigo) => {
+        const ocupado =
+          ocupadoPorUnidad.get(codigo.trim().toUpperCase()) ?? 0;
+        const disponible = Math.max(0, Number((100 - ocupado).toFixed(2)));
+        return { codigo, disponible };
+      })
+      .filter((item) => item.disponible > 0)
+      .sort((a, b) =>
+        a.codigo.localeCompare(b.codigo, undefined, {
+          numeric: true,
+          sensitivity: "base",
+        }),
+      );
+  }, [desarrolloActual.deptos, inversoresLiquidacion, unidadesDetalleActual]);
+
+  const draftTotalSubscribedUnits = useMemo(() => {
+    const subscribed = computeTotalSubscribedUnits(
+      inversoresLiquidacion,
+      unidadesDetalleActual,
+    );
+    const draftSubscribed = draftUnits.reduce(
+      (sum, u) => sum + u.fractionPct / 100,
+      0,
+    );
+    const combined = subscribed + draftSubscribed;
+    return combined > 0 ? combined : desarrolloActual.deptos.length;
+  }, [
+    inversoresLiquidacion,
+    unidadesDetalleActual,
+    draftUnits,
+    desarrolloActual.deptos.length,
+  ]);
+
+  const draftDeptosDisponibles = useMemo<DeptoDisponibleOption[]>(() => {
+    if (draftUnits.length === 0) return deptosDisponibles;
+    const draftByCode = new Map<string, number>();
+    for (const u of draftUnits) {
+      const key = u.codigo.trim().toUpperCase();
+      draftByCode.set(key, (draftByCode.get(key) ?? 0) + u.fractionPct);
+    }
+    return deptosDisponibles
+      .map((d) => {
+        const usedInDraft =
+          draftByCode.get(d.codigo.trim().toUpperCase()) ?? 0;
+        const disponible = Math.max(
+          0,
+          Number((d.disponible - usedInDraft).toFixed(2)),
+        );
+        return { codigo: d.codigo, disponible };
+      })
+      .filter((d) => d.disponible > 0);
+  }, [deptosDisponibles, draftUnits]);
+
+  const draftEntries = useMemo<InversorLiquidacion[]>(() => {
+    return draftUnits.map((u, idx) => ({
+      id: `__draft_unit_${idx}_${u.codigo}`,
+      desarrolloId: desarrolloActual.id,
+      nombre: invNombre.trim() || "Nuevo inversor",
+      email: invEmail,
+      cuit: invCuit,
+      unidad: `${u.fractionPct}% ${u.codigo}`,
+      porcentaje: computeUnitShareInPool(
+        u.fractionPct,
+        true,
+        draftTotalSubscribedUnits,
+      ),
+      banco: invBanco,
+      cbu: invCbu,
+      estadoPago: "Pendiente",
+      codigoTxn: null,
+      fechaPago: null,
+      montoLiquidar: 0,
+    }));
+  }, [
+    draftUnits,
+    desarrolloActual.id,
+    invNombre,
+    invEmail,
+    invCuit,
+    invBanco,
+    invCbu,
+    draftTotalSubscribedUnits,
+  ]);
+
+  const syncDraftUnits = useCallback(
+    (nextUnits: Array<{ codigo: string; fractionPct: number }>) => {
+      setDraftUnits(nextUnits);
+      if (nextUnits.length === 0) {
+        setInvUnidad("");
+        setInvPorcentaje("0");
+        if (invError) setInvError(null);
+        return;
+      }
+      const nextUnidad = nextUnits
+        .map((u) => `${u.fractionPct}% ${u.codigo}`)
+        .join(" + ");
+      const rawSubscribed = computeTotalSubscribedUnits(
+        inversoresLiquidacion,
+        unidadesDetalleActual,
+      );
+      const draftSubscribed = nextUnits.reduce(
+        (sum, u) => sum + u.fractionPct / 100,
+        0,
+      );
+      const combined = rawSubscribed + draftSubscribed;
+      const effectiveDenominator =
+        combined > 0 ? combined : desarrolloActual.deptos.length;
+      const unitCandidates =
+        unidadesDetalleActual.length > 0
+          ? unidadesDetalleActual
+          : desarrolloActual.deptos.map((codigo) => ({ codigo }));
+      const { displayPct } = computeEffectivePoolPct(
+        { unidad: nextUnidad, porcentaje: 0 },
+        unitCandidates,
+        effectiveDenominator,
+      );
+      setInvUnidad(nextUnidad);
+      setInvPorcentaje(String(displayPct));
+      if (invError) setInvError(null);
+    },
+    [
+      desarrolloActual.deptos,
+      invError,
+      inversoresLiquidacion,
+      unidadesDetalleActual,
+    ],
+  );
 
   const bancosDisponibles = useMemo(() => {
     const unique = Array.from(
-      new Set(inversoresLiquidacion.map((inv) => inv.banco)),
+      new Set(groupedInversores.map((inv) => inv.banco).filter(Boolean)),
     );
     return unique.map((b) => ({ value: b, label: b }));
-  }, [inversoresLiquidacion]);
+  }, [groupedInversores]);
 
   const counts = useMemo(() => {
-    const transferidos = inversoresLiquidacion.filter(
-      (i) => i.estadoPago === "Pagado",
+    const leads = groupedInversores.filter(
+      (i) => i.unidades.length === 0 && i.porcentaje === 0,
     ).length;
-    const pendientes = inversoresLiquidacion.filter(
-      (i) => i.estadoPago === "Pendiente",
+    const transferidos = groupedInversores.filter(
+      (i) =>
+        !(i.unidades.length === 0 && i.porcentaje === 0) &&
+        i.estadoPago === "Pagado",
+    ).length;
+    const pendientes = groupedInversores.filter(
+      (i) =>
+        !(i.unidades.length === 0 && i.porcentaje === 0) &&
+        i.estadoPago === "Pendiente",
     ).length;
     return {
-      todos: inversoresLiquidacion.length,
+      todos: groupedInversores.length,
       transferidos,
       pendientes,
+      leads,
     };
-  }, [inversoresLiquidacion]);
+  }, [groupedInversores]);
 
   const filteredInversores = useMemo(() => {
     const q = searchValue.trim().toLowerCase();
-    return inversoresLiquidacion.filter((inv) => {
-      if (activeTab === "pagado" && inv.estadoPago !== "Pagado") return false;
-      if (activeTab === "pendiente" && inv.estadoPago !== "Pendiente")
+    return groupedInversores.filter((inv) => {
+      const isLead = inv.unidades.length === 0 && inv.porcentaje === 0;
+      if (activeTab === "leads" && !isLead) return false;
+      if (activeTab === "pagado" && (isLead || inv.estadoPago !== "Pagado"))
+        return false;
+      if (
+        activeTab === "pendiente" &&
+        (isLead || inv.estadoPago !== "Pendiente")
+      )
         return false;
       if (bancoFilter && inv.banco !== bancoFilter) return false;
       if (q) {
         const match =
           inv.nombre.toLowerCase().includes(q) ||
           inv.email.toLowerCase().includes(q) ||
+          inv.cuit.toLowerCase().includes(q) ||
           inv.unidad.toLowerCase().includes(q) ||
           inv.cbu.toLowerCase().includes(q) ||
           inv.banco.toLowerCase().includes(q) ||
-          (inv.codigoTxn ?? "").toLowerCase().includes(q);
+          (inv.codigoTxn ?? "").toLowerCase().includes(q) ||
+          inv.entries.some(
+            (e) =>
+              e.unidad.toLowerCase().includes(q) ||
+              (e.codigoTxn ?? "").toLowerCase().includes(q),
+          );
         if (!match) return false;
       }
       return true;
     });
-  }, [inversoresLiquidacion, activeTab, bancoFilter, searchValue]);
+  }, [groupedInversores, activeTab, bancoFilter, searchValue]);
 
-  const tableData = useMemo<InversorLiquidacion[]>(() => {
+  const tableData = useMemo<GroupedInversorLiquidacion[]>(() => {
     if (!isAddingInline) return filteredInversores;
     const pct = Number(invPorcentaje.replace(",", ".")) || 0;
-    const draft: InversorLiquidacion = {
+    const draft: GroupedInversorLiquidacion = {
       id: DRAFT_INVERSOR_ID,
       desarrolloId: desarrolloActual.id,
       nombre: invNombre,
@@ -980,6 +2530,9 @@ export default function LiquidacionPage() {
       montoLiquidar: Math.round(
         Math.max(0, resumenMes.totalDistribuible) * (pct / 100),
       ),
+      inversorIds: [],
+      entries: [],
+      unidades: invUnidad ? [invUnidad] : [],
     };
     return [draft, ...filteredInversores];
   }, [
@@ -1039,27 +2592,28 @@ export default function LiquidacionPage() {
   };
 
   const openNuevoInversorInline = () => {
-    const defaultDepto = desarrolloActual.deptos[0] ?? "";
     setEditingInversorId(null);
     setInvNombre("");
     setInvEmail("");
     setInvCuit("");
-    setInvUnidad(defaultDepto ? `50% ${defaultDepto}` : "");
-    setInvPorcentaje("");
+    setDraftUnits([]);
+    setInvUnidad("");
+    setInvPorcentaje("0");
     setInvBanco("");
     setInvCbu("");
     setInvError(null);
     setIsAddingInline(true);
   };
 
-  const startEditInversor = (row: InversorLiquidacion) => {
+  const startEditInversor = (row: GroupedInversorLiquidacion) => {
     setIsAddingInline(false);
     setEditingInversorId(row.id);
     setInvNombre(row.nombre);
     setInvEmail(row.email);
     setInvCuit(row.cuit);
-    setInvUnidad(row.unidad);
-    setInvPorcentaje(String(row.porcentaje));
+    setDraftUnits([]);
+    setInvUnidad(row.entries[0]?.unidad ?? row.unidad);
+    setInvPorcentaje(String(row.entries[0]?.porcentaje ?? row.porcentaje));
     setInvBanco(row.banco);
     setInvCbu(row.cbu);
     setInvError(null);
@@ -1068,78 +2622,92 @@ export default function LiquidacionPage() {
   const cancelInlineForm = () => {
     setIsAddingInline(false);
     setEditingInversorId(null);
+    setDraftUnits([]);
     setInvError(null);
   };
 
-  const handleSaveInlineInversor = () => {
-    const porcentajeNum = Number(invPorcentaje.replace(",", "."));
+  const handleSaveInlineInversor = async () => {
+    const isDraftLead = !editingInversorId && draftUnits.length === 0;
+    const isEditingLead = Boolean(editingInversorId) && !invUnidad.trim();
+    const isLeadSave = isDraftLead || isEditingLead;
+    const porcentajeNum = isLeadSave
+      ? 0
+      : Number(invPorcentaje.replace(",", "."));
     if (
       !invNombre.trim() ||
       !invEmail.trim() ||
-      !invUnidad.trim() ||
       !invBanco.trim() ||
       !invCbu.trim()
     ) {
       setInvError("Completa todos los campos obligatorios.");
       return;
     }
-    if (!Number.isFinite(porcentajeNum) || porcentajeNum <= 0 || porcentajeNum > 100) {
+    if (
+      !isLeadSave &&
+      (!Number.isFinite(porcentajeNum) || porcentajeNum <= 0 || porcentajeNum > 100)
+    ) {
       setInvError("Ingresa un porcentaje de participacion valido (mayor a 0 y hasta 100).");
       return;
     }
 
     if (editingInversorId) {
-      actualizarInversor(editingInversorId, {
-        nombre: invNombre,
-        email: invEmail,
-        cuit: invCuit,
-        unidad: invUnidad,
-        porcentaje: porcentajeNum,
-        banco: invBanco,
-        cbu: invCbu,
-      });
+      const targetGroup = groupedInversores.find(
+        (g) => g.id === editingInversorId,
+      );
+      if (targetGroup && targetGroup.entries.length > 1) {
+        for (const entry of targetGroup.entries) {
+          actualizarInversor(entry.id, {
+            nombre: invNombre,
+            email: invEmail,
+            cuit: invCuit,
+            unidad: entry.unidad,
+            porcentaje: entry.porcentaje,
+            banco: invBanco,
+            cbu: invCbu,
+          });
+        }
+      } else {
+        actualizarInversor(editingInversorId, {
+          nombre: invNombre,
+          email: invEmail,
+          cuit: invCuit,
+          unidad: invUnidad,
+          porcentaje: porcentajeNum,
+          banco: invBanco,
+          cbu: invCbu,
+        });
+      }
       setEditingInversorId(null);
       setInvError(null);
       showToast(`Ficha de ${invNombre.trim()} actualizada.`);
       return;
     }
 
-    const creado = agregarInversor({
+    const res = await agregarInversor({
       nombre: invNombre,
       email: invEmail,
       cuit: invCuit,
-      unidad: invUnidad,
-      porcentaje: porcentajeNum,
+      unidad: isDraftLead ? "" : invUnidad,
+      porcentaje: isDraftLead ? 0 : porcentajeNum,
       banco: invBanco,
       cbu: invCbu,
     });
+    if (!res.ok) {
+      setInvError(res.error);
+      showToast(res.error, "error");
+      return;
+    }
+    setDraftUnits([]);
     setIsAddingInline(false);
     setInvError(null);
     showToast(
-      `Inversor ${creado.nombre} agregado a ${desarrolloActual.nombreCorto} (${creado.porcentaje}%).`,
+      `Inversor ${res.inversor.nombre} agregado a ${desarrolloActual.nombreCorto} (${res.inversor.porcentaje}%).`,
     );
   };
 
-  const toolbarActions: ToolbarActionItem[] = [
-    {
-      label: "Exportar nomina CSV",
-      icon: <Download className="h-3.5 w-3.5" />,
-      onClick: handleExportCsv,
-    },
-    {
-      label: "Abrir Portal Inversor",
-      icon: <ExternalLink className="h-3.5 w-3.5" />,
-      href: "/portal",
-    },
-    {
-      label: "Nuevo inversor",
-      icon: <UserPlus className="h-3.5 w-3.5" />,
-      onClick: openNuevoInversorInline,
-      variant: "primary",
-    },
-  ];
 
-  const openPagoModal = (inv: InversorLiquidacion) => {
+
+  const openPagoModal = (inv: GroupedInversorLiquidacion) => {
     setPagoTarget(inv);
     setPagoBanco(inv.banco);
     setPagoTxn(`TXN-${Math.floor(90000 + Math.random() * 9999)}`);
@@ -1151,14 +2719,45 @@ export default function LiquidacionPage() {
     if (!pagoTarget) return;
     const txnFinal =
       pagoTxn.trim() || `TXN-${Math.floor(90000 + Math.random() * 9999)}`;
-    registrarPagoInversor(pagoTarget.id, txnFinal, selectedMes);
+    const targetIds =
+      pagoTarget.inversorIds.length > 0
+        ? pagoTarget.inversorIds
+        : [pagoTarget.id];
+    for (const id of targetIds) {
+      registrarPagoInversor(id, txnFinal, selectedMes);
+    }
     showToast(
       `Transferencia registrada para ${pagoTarget.nombre} (${pagoBanco} · ${txnFinal}).`,
     );
     setPagoTarget(null);
   };
 
-  const columns: DataTableColumn<InversorLiquidacion>[] = [
+  const openQuickNotifyForRows = useCallback(
+    (rows: GroupedInversorLiquidacion[], channel: "mail" | "whatsapp") => {
+      if (rows.length === 0) return;
+      const recipients: QuickNotifyRecipient[] = rows.map((row) => ({
+        id: row.id,
+        nombre: row.nombre,
+        email: row.email,
+      }));
+      const isSingle = rows.length === 1;
+      const singleName = isSingle ? rows[0].nombre : "";
+      const defaultSubject = `Liquidación ${resumenMes.label} · ${desarrolloActual.nombreCorto}`;
+      const defaultMessage = isSingle
+        ? `Hola ${singleName}, te compartimos el detalle de tu liquidación de ${resumenMes.label} para ${desarrolloActual.nombreCorto}. Cualquier consulta quedamos a disposición.`
+        : `Hola, les compartimos el detalle de la liquidación de ${resumenMes.label} para ${desarrolloActual.nombreCorto}. Cualquier consulta quedamos a disposición.`;
+      setQuickNotifyState({
+        channel,
+        recipients,
+        contextLabel: `${desarrolloActual.nombreCorto} · ${resumenMes.label}`,
+        defaultSubject,
+        defaultMessage,
+      });
+    },
+    [desarrolloActual.nombreCorto, resumenMes.label],
+  );
+
+  const columns: DataTableColumn<GroupedInversorLiquidacion>[] = [
     {
       key: "nombre",
       header: "Inversor",
@@ -1213,9 +2812,49 @@ export default function LiquidacionPage() {
       header: "Unidad",
       sortValue: (row) => row.unidad,
       render: (row) => {
-        const isInlineEditingRow =
-          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
-        if (isInlineEditingRow) {
+        if (row.id === DRAFT_INVERSOR_ID) {
+          return (
+            <UnidadHoverCell
+              row={{
+                ...row,
+                nombre: row.nombre.trim() || "Nuevo inversor",
+              }}
+              investorEntries={draftEntries}
+              knownUnitCodes={knownUnitCodes}
+              deptosDisponibles={draftDeptosDisponibles}
+              totalUnitsCount={draftTotalSubscribedUnits}
+              onAddUnidad={({ unidadCode, fraccionPct }) => {
+                const existingIdx = draftUnits.findIndex(
+                  (u) => u.codigo.toUpperCase() === unidadCode.toUpperCase(),
+                );
+                const nextUnits =
+                  existingIdx >= 0
+                    ? draftUnits.map((u, idx) =>
+                        idx === existingIdx
+                          ? {
+                              ...u,
+                              fractionPct: Number(
+                                (u.fractionPct + fraccionPct).toFixed(2),
+                              ),
+                            }
+                          : u,
+                      )
+                    : [
+                        ...draftUnits,
+                        { codigo: unidadCode, fractionPct: fraccionPct },
+                      ];
+                syncDraftUnits(nextUnits);
+              }}
+              onRemoveUnidad={(_entry, codigo) => {
+                const nextUnits = draftUnits.filter(
+                  (u) => u.codigo.toUpperCase() !== codigo.toUpperCase(),
+                );
+                syncDraftUnits(nextUnits);
+              }}
+            />
+          );
+        }
+        if (row.id === editingInversorId) {
           return (
             <input
               type="text"
@@ -1230,22 +2869,20 @@ export default function LiquidacionPage() {
             />
           );
         }
-        const entries =
-          inversoresPorNombre.get(row.nombre.trim().toLowerCase()) ?? [row];
         return (
           <UnidadHoverCell
             row={row}
-            investorEntries={entries}
+            investorEntries={row.entries}
             knownUnitCodes={knownUnitCodes}
-            deptosDisponibles={desarrolloActual.deptos}
-            onAddUnidad={({ unidadCode, fraccionPct }) => {
-              const poolPct = Number(
-                (
-                  (fraccionPct / 100) *
-                  (100 / Math.max(1, desarrolloActual.deptos.length))
-                ).toFixed(2),
+            deptosDisponibles={deptosDisponibles}
+            totalUnitsCount={totalSubscribedUnits}
+            onAddUnidad={async ({ unidadCode, fraccionPct }) => {
+              const poolPct = computeUnitShareInPool(
+                fraccionPct,
+                true,
+                totalSubscribedUnits,
               );
-              agregarInversor({
+              const res = await agregarInversor({
                 nombre: row.nombre,
                 email: row.email,
                 cuit: row.cuit,
@@ -1254,10 +2891,15 @@ export default function LiquidacionPage() {
                 unidad: `${fraccionPct}% ${unidadCode}`,
                 porcentaje: poolPct,
               });
+              if (!res.ok) {
+                showToast(res.error, "error");
+                return;
+              }
               showToast(
                 `Unidad ${unidadCode} (${fraccionPct}%) agregada a ${row.nombre}.`,
               );
             }}
+            onRemoveUnidad={handleRemoveUnidadFromInversor}
           />
         );
       },
@@ -1268,9 +2910,14 @@ export default function LiquidacionPage() {
       align: "left",
       sortValue: (row) => row.porcentaje,
       render: (row) => {
-        const isInlineEditingRow =
-          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
-        if (isInlineEditingRow) {
+        if (row.id === DRAFT_INVERSOR_ID) {
+          return (
+            <span className="font-mono text-sm font-medium text-[#101828]">
+              {invPorcentaje || "0"}%
+            </span>
+          );
+        }
+        if (row.id === editingInversorId) {
           return (
             <div className="inline-flex items-center justify-start gap-0.5 text-sm font-medium text-[#101828]">
               <input
@@ -1289,12 +2936,10 @@ export default function LiquidacionPage() {
             </div>
           );
         }
-        const entries =
-          inversoresPorNombre.get(row.nombre.trim().toLowerCase()) ?? [row];
         return (
           <PorcentajeCell
             row={row}
-            investorEntries={entries}
+            investorEntries={row.entries}
             activeUnitsCount={activeUnitsCount}
             onSavePorcentaje={(inversorId, porcentaje) => {
               actualizarPorcentajeInversor(inversorId, porcentaje);
@@ -1373,7 +3018,19 @@ export default function LiquidacionPage() {
     {
       key: "estado",
       header: "Estado",
-      sortValue: (row) => row.estadoPago,
+      headerClassName: "w-[176px] min-w-[176px] max-w-[176px]",
+      className: "w-[176px] min-w-[176px] max-w-[176px]",
+      headerAddon:
+        selectedCount > 0 ? (
+          <EstadoHeaderAction
+            selectedCount={selectedCount}
+            onSelectEstado={handleBulkEstadoChange}
+          />
+        ) : undefined,
+      sortValue: (row) =>
+        row.unidades.length === 0 && row.porcentaje === 0
+          ? "Lead"
+          : row.estadoPago,
       render: (row) => {
         if (row.id === DRAFT_INVERSOR_ID) {
           return (
@@ -1382,11 +3039,21 @@ export default function LiquidacionPage() {
             </span>
           );
         }
+        if (row.unidades.length === 0 && row.porcentaje === 0) {
+          return (
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-[#e4e7ec] bg-[#f9fafb] px-2.5 py-0.5 text-xs font-medium text-[#475467]">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#98a2b3]" />
+              Lead
+            </span>
+          );
+        }
         return (
           <EstadoQuickEditCell
             row={row}
-            onChangeEstado={(inversorId, estadoPago) => {
-              cambiarEstadoPagoInversor(inversorId, estadoPago);
+            onChangeEstado={(inversorIds, estadoPago) => {
+              for (const id of inversorIds) {
+                cambiarEstadoPagoInversor(id, estadoPago);
+              }
               showToast(
                 `Estado de pago de ${row.nombre} cambiado a ${
                   estadoPago === "Pagado" ? "Transferido" : "Pendiente"
@@ -1394,6 +3061,84 @@ export default function LiquidacionPage() {
               );
             }}
           />
+        );
+      },
+    },
+    {
+      key: "notificacion",
+      header: "Notificación",
+      headerClassName: "w-[120px] min-w-[120px] max-w-[120px]",
+      className: "w-[120px] min-w-[120px] max-w-[120px]",
+      headerAddon:
+        selectedCount > 0 ? (
+          <NotificacionHeaderAction
+            selectedCount={selectedCount}
+            onNotifyChannel={(channel) =>
+              openQuickNotifyForRows(selectedRows, channel)
+            }
+          />
+        ) : undefined,
+      render: (row) => {
+        const isInlineEditingRow =
+          row.id === DRAFT_INVERSOR_ID || row.id === editingInversorId;
+        if (isInlineEditingRow) {
+          return <span className="text-xs text-[#98a2b3]">—</span>;
+        }
+        const pref = row.preferenciaNotificacion ?? "ambos";
+        const isMailMuted = pref === "whatsapp";
+        const isWhatsappMuted = pref === "mail";
+        const prefLabel =
+          pref === "mail"
+            ? "Canal preferido: Mail"
+            : pref === "whatsapp"
+              ? "Canal preferido: WhatsApp"
+              : "Canales preferidos: Mail y WhatsApp";
+        return (
+          <div
+            className="flex items-center justify-start gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openQuickNotifyForRows([row], "mail");
+              }}
+              title={`Enviar mail a ${row.nombre} · ${prefLabel}`}
+              aria-label={`Notificar por mail a ${row.nombre}`}
+              className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#667085] transition-colors hover:border-[#d0d5dd] hover:text-[#101828] ${
+                isMailMuted ? "opacity-45 hover:opacity-100" : ""
+              }`}
+            >
+              <Mail className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openQuickNotifyForRows([row], "whatsapp");
+              }}
+              title={`Enviar WhatsApp a ${row.nombre} · ${prefLabel}`}
+              aria-label={`Notificar por WhatsApp a ${row.nombre}`}
+              className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#667085] transition-colors hover:border-emerald-200 hover:bg-emerald-50/50 hover:text-emerald-700 ${
+                isWhatsappMuted ? "opacity-45 hover:opacity-100" : ""
+              }`}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-3.5 w-3.5"
+                aria-hidden="true"
+              >
+                <path d="M3 21l1.65-3.8a9 9 0 1 1 3.4 2.9L3 21" />
+                <path d="M9 10a.5.5 0 0 0 1 0V9a.5.5 0 0 0-1 0v1a5 5 0 0 0 5 5h1a.5.5 0 0 0 0-1h-1a.5.5 0 0 0 0 1" />
+              </svg>
+            </button>
+          </div>
         );
       },
     },
@@ -1425,39 +3170,14 @@ export default function LiquidacionPage() {
             </div>
           );
         }
-        const items: RowActionItem[] = [
-          ...(row.estadoPago === "Pendiente"
-            ? [
-                {
-                  label: "Registrar pago",
-                  icon: <Wallet className="h-3.5 w-3.5" />,
-                  variant: "primary" as const,
-                  onClick: () => openPagoModal(row),
-                },
-              ]
-            : []),
-          {
-            label: "Ver comprobante",
-            icon: <FileText className="h-3.5 w-3.5" />,
-            onClick: () => setComprobanteTarget(row),
-          },
-          {
-            label: "Editar ficha",
-            icon: <Pencil className="h-3.5 w-3.5" />,
-            onClick: () => startEditInversor(row),
-          },
-          {
-            label: "Ver ficha",
-            icon: <User className="h-3.5 w-3.5" />,
-            href: `/inversores/${row.id}`,
-          },
-        ];
-
         return (
           <div className="flex justify-end">
-            <RowActionsMenu
-              items={items}
-              ariaLabel={`Acciones para ${row.nombre}`}
+            <InversorRowActionsMenu
+              row={row}
+              onRegistrarPago={openPagoModal}
+              onVerComprobante={setComprobanteTarget}
+              onEditarFicha={startEditInversor}
+              onEliminar={handleEliminarRow}
             />
           </div>
         );
@@ -1467,7 +3187,11 @@ export default function LiquidacionPage() {
 
   return (
     <div className="space-y-6">
-      <FloatingToast message={toastMsg} onClose={() => setToastMsg(null)} />
+      <FloatingToast
+        message={toastMsg}
+        variant={toastVariant}
+        onClose={() => setToastMsg(null)}
+      />
 
       {/* FilterBar + DataTable de Inversores */}
       <div className="space-y-3">
@@ -1476,6 +3200,7 @@ export default function LiquidacionPage() {
             { key: "todos", label: "Todos", count: counts.todos },
             { key: "pagado", label: "Transferido", count: counts.transferidos },
             { key: "pendiente", label: "Pendiente", count: counts.pendientes },
+            { key: "leads", label: "Leads", count: counts.leads },
           ]}
           activeTab={activeTab}
           onTabChange={setActiveTab}
@@ -1498,7 +3223,16 @@ export default function LiquidacionPage() {
             setSearchValue("");
             setBancoFilter("");
           }}
-          toolbarActions={toolbarActions}
+          actions={
+            <LiquidacionToolbarAccionesMenu
+              selectedCount={selectedCount}
+              onMarcarPagado={() => handleBulkEstadoChange("Pagado")}
+              onMarcarPendiente={() => handleBulkEstadoChange("Pendiente")}
+              onEliminarSeleccionados={handleBulkEliminarSeleccionados}
+              onExportCsv={handleExportCsv}
+              onNuevoInversor={openNuevoInversorInline}
+            />
+          }
         />
 
         <FloatingToast
@@ -1507,14 +3241,18 @@ export default function LiquidacionPage() {
           onClose={() => setInvError(null)}
         />
 
-        <DataTable
-          columns={columns}
-          data={tableData}
-          rowKey={(row) => row.id}
-          storageKey="liquidacion_inversores"
-          selectable={true}
-          emptyText="No se encontraron inversores con los filtros aplicados."
-        />
+        <div ref={tableContainerRef}>
+          <DataTable
+            columns={columns}
+            data={tableData}
+            rowKey={(row) => row.id}
+            storageKey="liquidacion_inversores"
+            selectable={true}
+            selectedKeys={selectedInversorIds}
+            onSelectionChange={setSelectedInversorIds}
+            emptyText="No se encontraron inversores con los filtros aplicados."
+          />
+        </div>
       </div>
 
       {/* Modal: Registrar Pago Inversor */}
@@ -1616,6 +3354,7 @@ export default function LiquidacionPage() {
         visible={isAddingInline || editingInversorId !== null}
         discardLabel="Cancelar"
         saveLabel={editingInversorId ? "Guardar cambios" : "Guardar inversor"}
+        saveDisabled={isAddingInline && invNombre.trim() === ""}
         ariaLabel={editingInversorId ? "Editar ficha de inversor" : "Nuevo inversor"}
         onDiscard={cancelInlineForm}
         onSave={handleSaveInlineInversor}
@@ -1638,6 +3377,21 @@ export default function LiquidacionPage() {
             : { estadoPago: "Pendiente", codigoTxn: null, fechaPago: null }
         }
         montoLiquidar={comprobanteTarget?.montoLiquidar ?? 0}
+      />
+
+      {/* Modal: Notificacion Rapida */}
+      <QuickNotifyModal
+        open={Boolean(quickNotifyState)}
+        channel={quickNotifyState?.channel ?? "mail"}
+        recipients={quickNotifyState?.recipients ?? []}
+        contextLabel={quickNotifyState?.contextLabel}
+        defaultSubject={quickNotifyState?.defaultSubject}
+        defaultMessage={quickNotifyState?.defaultMessage}
+        onClose={() => setQuickNotifyState(null)}
+        onSent={(summary) => {
+          showToast(summary);
+          setQuickNotifyState(null);
+        }}
       />
     </div>
   );

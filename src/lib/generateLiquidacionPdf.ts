@@ -9,6 +9,13 @@ import {
   LOS_SAUCES_LOGO_DATA_URL,
 } from "@/lib/losSaucesLogoData";
 
+export interface GastoExtraPdfItem {
+  concepto: string;
+  categoria?: string;
+  depto?: string;
+  monto: number;
+}
+
 export interface BuildLiquidacionPdfParams {
   desarrolloNombre: string;
   fideicomiso: string;
@@ -24,6 +31,8 @@ export interface BuildLiquidacionPdfParams {
   montoLiquidarTotal: number;
   estadoPago: EstadoPagoInversor | string;
   mailType: "liquidacion" | "cobro";
+  gastosExtraItems?: GastoExtraPdfItem[];
+  pendienteCobrarMes?: number;
 }
 
 export interface BuildLiquidacionPdfResult {
@@ -36,7 +45,7 @@ const MARGIN_X = 22;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN_X * 2; // 166mm
 const RIGHT_X = PAGE_WIDTH - MARGIN_X; // 188mm
 const CENTER_X = PAGE_WIDTH / 2; // 105mm
-const TOTAL_PAGES = 3;
+const PAGE_CONTENT_BOTTOM_Y = 264;
 
 const COLOR_INK: [number, number, number] = [16, 24, 40]; // #101828
 const COLOR_SECONDARY: [number, number, number] = [71, 84, 103]; // #475467
@@ -82,6 +91,7 @@ function fitText(doc: jsPDF, text: string, maxWidth: number): string {
 function drawMinimalFooter(
   doc: jsPDF,
   pageNumber: number,
+  totalPages: number,
   emissionDate: string,
 ): void {
   const lineY = 274;
@@ -94,7 +104,7 @@ function drawMinimalFooter(
   doc.setTextColor(...COLOR_MUTED);
   doc.text(`Emitido el ${emissionDate}`, MARGIN_X, 280);
 
-  doc.text(`${pageNumber} / ${TOTAL_PAGES}`, RIGHT_X, 280, {
+  doc.text(`${pageNumber} / ${totalPages}`, RIGHT_X, 280, {
     align: "right",
   });
 }
@@ -134,7 +144,6 @@ function drawMinimalHeader(
 function drawPageOne(
   doc: jsPDF,
   params: BuildLiquidacionPdfParams,
-  emissionDate: string,
 ): void {
   const {
     desarrolloNombre,
@@ -262,13 +271,42 @@ function drawPageOne(
     align: "right",
   });
 
-  drawMinimalFooter(doc, 1, emissionDate);
+  const pendiente = params.pendienteCobrarMes ?? 0;
+  if (pendiente > 0) {
+    const noteY = blockBottom + 9;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8);
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text(
+      fitText(
+        doc,
+        `Pendiente a cobrar del mes (no percibido aún): ${formatMoney(pendiente)}`,
+        CONTENT_WIDTH,
+      ),
+      MARGIN_X,
+      noteY,
+    );
+
+    if (porcentajeTotal > 0) {
+      const propAmount = Math.round(pendiente * (porcentajeTotal / 100));
+      doc.setFontSize(7.8);
+      doc.setTextColor(...COLOR_SUBTLE);
+      doc.text(
+        fitText(
+          doc,
+          `Tu participación proporcional (${porcentajeTotal}%): ${formatMoney(propAmount)} (informativo · pendiente de cobro)`,
+          CONTENT_WIDTH,
+        ),
+        MARGIN_X,
+        noteY + 5,
+      );
+    }
+  }
 }
 
 function drawPageTwo(
   doc: jsPDF,
   params: BuildLiquidacionPdfParams,
-  emissionDate: string,
 ): void {
   const {
     resumen,
@@ -278,6 +316,7 @@ function drawPageTwo(
     porcentajeTotal,
     montoLiquidarTotal,
     estadoPago,
+    gastosExtraItems,
   } = params;
 
   doc.addPage();
@@ -313,6 +352,7 @@ function drawPageTwo(
     concepto: string;
     importe: string;
     isTotal?: boolean;
+    subItems?: GastoExtraPdfItem[];
   }[] = [
     {
       concepto: `Ingresos cobrados (${resumen.reservasCobradas} reservas)`,
@@ -331,8 +371,13 @@ function drawPageTwo(
       importe: `-${formatMoney(resumen.deduccionServiciosSeguros)}`,
     },
     {
-      concepto: "Gastos fijos y extraordinarios",
-      importe: `-${formatMoney(resumen.gastosExtraordinarios)}`,
+      concepto: "Gastos Fijos del Pool",
+      importe: `-${formatMoney(resumen.gastosFijos)}`,
+    },
+    {
+      concepto: "Gastos Extraordinarios",
+      importe: `-${formatMoney(resumen.gastosExtraordinariosUnicos)}`,
+      subItems: gastosExtraItems,
     },
     {
       concepto: "Neto Distribuible del Pool",
@@ -343,6 +388,12 @@ function drawPageTwo(
 
   const rowHeight = 10.5;
   poolRows.forEach((row) => {
+    if (y + rowHeight > PAGE_CONTENT_BOTTOM_Y) {
+      doc.addPage();
+      drawMinimalHeader(doc, params);
+      y = 40;
+    }
+
     if (row.isTotal) {
       doc.setDrawColor(...COLOR_INK);
       doc.setLineWidth(0.4);
@@ -360,14 +411,83 @@ function drawPageTwo(
     doc.setTextColor(...COLOR_INK);
     doc.text(row.importe, RIGHT_X, textY, { align: "right" });
 
-    y += rowHeight;
+    if (row.subItems && row.subItems.length > 0) {
+      y += 9.2;
+      row.subItems.forEach((item) => {
+        if (y + 5.2 > PAGE_CONTENT_BOTTOM_Y) {
+          doc.addPage();
+          drawMinimalHeader(doc, params);
+          y = 40;
+        }
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.8);
+        doc.setTextColor(...COLOR_MUTED);
+        doc.text(fitText(doc, `  · ${item.concepto}`, 118), MARGIN_X, y);
+        doc.text(`-${formatMoney(item.monto)}`, RIGHT_X, y, {
+          align: "right",
+        });
+        y += 5;
+      });
+      y += 1.5;
+    } else {
+      y += rowHeight;
+    }
+
     doc.setDrawColor(...COLOR_BORDER);
     doc.setLineWidth(0.25);
     doc.line(MARGIN_X, y, RIGHT_X, y);
   });
 
-  // 2. Liquidación del Inversor
-  y += 18;
+  const pendienteMes = params.pendienteCobrarMes ?? 0;
+  if (pendienteMes > 0) {
+    const noteHeight = porcentajeTotal > 0 ? 15 : 9.5;
+    if (y + noteHeight > PAGE_CONTENT_BOTTOM_Y) {
+      doc.addPage();
+      drawMinimalHeader(doc, params);
+      y = 40;
+    }
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.3);
+    doc.setTextColor(...COLOR_MUTED);
+    doc.text(
+      fitText(doc, "Pendiente a cobrar del mes (no percibido aún)", 118),
+      MARGIN_X,
+      y + 6,
+    );
+    doc.text(formatMoney(pendienteMes), RIGHT_X, y + 6, { align: "right" });
+
+    if (porcentajeTotal > 0) {
+      const propAmount = Math.round(pendienteMes * (porcentajeTotal / 100));
+      doc.setFontSize(7.8);
+      doc.setTextColor(...COLOR_SUBTLE);
+      doc.text(
+        fitText(
+          doc,
+          `Tu participación proporcional (${porcentajeTotal}%, informativo · pendiente de cobro)`,
+          118,
+        ),
+        MARGIN_X,
+        y + 11.2,
+      );
+      doc.text(formatMoney(propAmount), RIGHT_X, y + 11.2, { align: "right" });
+    }
+
+    y += noteHeight;
+    doc.setDrawColor(...COLOR_BORDER);
+    doc.setLineWidth(0.25);
+    doc.line(MARGIN_X, y, RIGHT_X, y);
+  }
+
+  // 2. Liquidación del Inversor (~92mm de alto total)
+  const investorSectionHeight = 92;
+  if (y + 18 + investorSectionHeight > PAGE_CONTENT_BOTTOM_Y) {
+    doc.addPage();
+    drawMinimalHeader(doc, params);
+    y = 40;
+  } else {
+    y += 18;
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(13);
   doc.setTextColor(...COLOR_INK);
@@ -461,8 +581,6 @@ function drawPageTwo(
   doc.setDrawColor(...COLOR_BORDER);
   doc.setLineWidth(0.25);
   doc.line(MARGIN_X, y, RIGHT_X, y);
-
-  drawMinimalFooter(doc, 2, emissionDate);
 }
 
 function drawPageThree(
@@ -571,8 +689,6 @@ function drawPageThree(
   doc.setFontSize(8);
   doc.setTextColor(...COLOR_MUTED);
   doc.text(`Fecha de emisión: ${emissionDate}`, MARGIN_X, sigY + 12);
-
-  drawMinimalFooter(doc, 3, emissionDate);
 }
 
 export function buildLiquidacionPdf(
@@ -586,9 +702,15 @@ export function buildLiquidacionPdf(
 
   const emissionDate = formatEmissionDate(new Date());
 
-  drawPageOne(doc, params, emissionDate);
-  drawPageTwo(doc, params, emissionDate);
+  drawPageOne(doc, params);
+  drawPageTwo(doc, params);
   drawPageThree(doc, params, emissionDate);
+
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+    drawMinimalFooter(doc, page, totalPages, emissionDate);
+  }
 
   const blob = doc.output("blob");
   const prefix = params.mailType === "cobro" ? "Comprobante" : "Liquidacion";

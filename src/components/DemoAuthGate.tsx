@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Image from "next/image";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
+import { authClient } from "@/lib/auth-client";
 
 export const DEMO_AUTH_STORAGE_KEY = "sur_demo_auth";
 const DEMO_EMAIL = "admin@surdesarrollos.com.ar";
@@ -12,6 +13,18 @@ export function clearDemoSession(): void {
   if (typeof window === "undefined") return;
   try {
     window.sessionStorage.removeItem(DEMO_AUTH_STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
+  }
+  void authClient.signOut().catch(() => {
+    // Ignore sign-out network errors during local cleanup
+  });
+}
+
+function markLocalSessionActive(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(DEMO_AUTH_STORAGE_KEY, "1");
   } catch {
     // Ignore storage access errors
   }
@@ -25,7 +38,27 @@ export function DemoAuthGate({ onSuccess }: DemoAuthGateProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void authClient
+      .getSession()
+      .then((res) => {
+        if (!active) return;
+        if (res.data?.session) {
+          markLocalSessionActive();
+          onSuccess();
+        }
+      })
+      .catch(() => {
+        // Ignore session probe errors when backend/DB is offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [onSuccess]);
 
   const handleFillDemo = () => {
     setEmail(DEMO_EMAIL);
@@ -33,23 +66,54 @@ export function DemoAuthGate({ onSuccess }: DemoAuthGateProps) {
     setError(null);
   };
 
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const normalizedEmail = email.trim().toLowerCase();
 
-    if (normalizedEmail !== DEMO_EMAIL || password !== DEMO_PASSWORD) {
-      setError("Credenciales incorrectas. Verificá los datos o usá el acceso demo.");
+    if (!normalizedEmail || !password) {
+      setError("Ingresá tu correo y contraseña.");
       return;
     }
 
-    try {
-      window.sessionStorage.setItem(DEMO_AUTH_STORAGE_KEY, "1");
-    } catch {
-      // Ignore storage access errors
-    }
-
+    setIsSubmitting(true);
     setError(null);
-    onSuccess();
+
+    try {
+      const signInResult = await authClient.signIn.email({
+        email: normalizedEmail,
+        password,
+      });
+
+      if (!signInResult.error) {
+        markLocalSessionActive();
+        onSuccess();
+        return;
+      }
+
+      // If demo account is not yet seeded in Postgres, provision it cleanly once
+      if (normalizedEmail === DEMO_EMAIL && password === DEMO_PASSWORD) {
+        const signUpResult = await authClient.signUp.email({
+          email: normalizedEmail,
+          password,
+          name: "Admin Sur Desarrollos",
+        });
+
+        if (!signUpResult.error) {
+          markLocalSessionActive();
+          onSuccess();
+          return;
+        }
+      }
+
+      setError(
+        signInResult.error.message ||
+          "Credenciales incorrectas. Verificá los datos o usá el acceso demo.",
+      );
+    } catch {
+      setError("No se pudo conectar con el servidor de autenticación.");
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -87,13 +151,14 @@ export function DemoAuthGate({ onSuccess }: DemoAuthGateProps) {
               type="email"
               autoComplete="email"
               required
+              disabled={isSubmitting}
               value={email}
               onChange={(e) => {
                 setEmail(e.target.value);
                 if (error) setError(null);
               }}
               placeholder="nombre@surdesarrollos.com.ar"
-              className="w-full rounded-lg border border-[#e4e7ec] bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+              className="w-full rounded-lg border border-[#e4e7ec] bg-white px-3.5 py-2.5 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none disabled:opacity-60"
             />
           </div>
 
@@ -110,13 +175,14 @@ export function DemoAuthGate({ onSuccess }: DemoAuthGateProps) {
                 type={showPassword ? "text" : "password"}
                 autoComplete="current-password"
                 required
+                disabled={isSubmitting}
                 value={password}
                 onChange={(e) => {
                   setPassword(e.target.value);
                   if (error) setError(null);
                 }}
                 placeholder="Ingresá tu contraseña"
-                className="w-full rounded-lg border border-[#e4e7ec] bg-white py-2.5 pl-3.5 pr-10 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+                className="w-full rounded-lg border border-[#e4e7ec] bg-white py-2.5 pl-3.5 pr-10 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none disabled:opacity-60"
               />
               <button
                 type="button"
@@ -144,16 +210,18 @@ export function DemoAuthGate({ onSuccess }: DemoAuthGateProps) {
 
           <button
             type="submit"
-            className="w-full rounded-lg bg-[#465fff] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3641f5]"
+            disabled={isSubmitting}
+            className="w-full rounded-lg bg-[#465fff] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#3641f5] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            Ingresar
+            {isSubmitting ? "Ingresando..." : "Ingresar"}
           </button>
         </form>
 
         <button
           type="button"
           onClick={handleFillDemo}
-          className="mt-4 w-full rounded-xl border border-[#e4e7ec] bg-[#f9fafb] p-3.5 text-left transition-colors hover:border-[#465fff]/40 hover:bg-[#f5f7ff]"
+          disabled={isSubmitting}
+          className="mt-4 w-full rounded-xl border border-[#e4e7ec] bg-[#f9fafb] p-3.5 text-left transition-colors hover:border-[#465fff]/40 hover:bg-[#f5f7ff] disabled:opacity-60"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold tracking-wider text-[#667085] uppercase">

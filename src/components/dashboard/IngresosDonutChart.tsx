@@ -2,13 +2,14 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { Pencil, Plus, X } from "lucide-react";
 import {
   GuardarResumenInlineInput,
   ResumenPoolMes,
+  getAlicuotaKey,
+  useSurData,
 } from "@/context/SurDataContext";
 import { ConfiguracionDeducciones, MesPool } from "@/data/sur-mock";
-import { PendingChangesPopup } from "@/components/ui";
 
 interface IngresosDonutChartProps {
   resumen: ResumenPoolMes;
@@ -16,8 +17,6 @@ interface IngresosDonutChartProps {
   onGuardarInline?: (input: GuardarResumenInlineInput) => void;
   embedded?: boolean;
 }
-
-type BaseMode = "facturado" | "percibido";
 
 type EditingField =
   | "facturado"
@@ -83,7 +82,8 @@ interface EgresoPctRowsProps {
     field: EditingField,
     e: React.KeyboardEvent<HTMLInputElement>,
   ) => void;
-  onInputBlur: () => void;
+  onInputBlur: (field: EditingField) => void;
+  onInputFocus?: (e: React.FocusEvent<HTMLInputElement>) => void;
   onResetItem: (key: EgresoPctKey) => void;
 }
 
@@ -97,6 +97,7 @@ function EgresoPctRows({
   onInputChange,
   onInputKeyDown,
   onInputBlur,
+  onInputFocus,
   onResetItem,
 }: EgresoPctRowsProps) {
   return (
@@ -135,7 +136,7 @@ function EgresoPctRows({
                       onInputChange(item.pctField, e.target.value)
                     }
                     onKeyDown={(e) => onInputKeyDown(item.pctField, e)}
-                    onBlur={onInputBlur}
+                    onBlur={() => onInputBlur(item.pctField)}
                     aria-label={`Editar porcentaje de ${item.label}`}
                     className="[field-sizing:content] min-w-[1ch] leading-4 align-baseline border-0 bg-transparent p-0 m-0 text-right text-[11px] text-[#667085] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
                   />
@@ -174,7 +175,9 @@ function EgresoPctRows({
                     autoFocus
                     value={editingInput}
                     onFocus={(e) => {
-                      if (e.currentTarget.value === "0") {
+                      if (onInputFocus) {
+                        onInputFocus(e);
+                      } else if (e.currentTarget.value === "0") {
                         e.currentTarget.select();
                       }
                     }}
@@ -182,7 +185,7 @@ function EgresoPctRows({
                       onInputChange(item.amtField, e.target.value)
                     }
                     onKeyDown={(e) => onInputKeyDown(item.amtField, e)}
-                    onBlur={onInputBlur}
+                    onBlur={() => onInputBlur(item.amtField)}
                     aria-label={`Editar importe de ${item.label}`}
                     className="[field-sizing:content] min-w-[1ch] leading-4 align-baseline border-0 bg-transparent p-0 m-0 text-right text-xs font-medium text-[#344054] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
                   />
@@ -223,13 +226,169 @@ function EgresoPctRows({
   );
 }
 
+type ExtraFocusField = "concepto" | "pct" | "monto";
+
+interface GastoExtraInlineRowProps {
+  concepto: string;
+  pct: string;
+  monto: string;
+  focusField: ExtraFocusField;
+  focusKey?: number;
+  canSave: boolean;
+  onConceptoChange: (value: string) => void;
+  onPctChange: (value: string) => void;
+  onMontoChange: (value: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onTabNavigate?: (direction: "next" | "prev") => void;
+}
+
+function GastoExtraInlineRow({
+  concepto,
+  pct,
+  monto,
+  focusField,
+  focusKey = 0,
+  canSave,
+  onConceptoChange,
+  onPctChange,
+  onMontoChange,
+  onSave,
+  onCancel,
+  onTabNavigate,
+}: GastoExtraInlineRowProps) {
+  const conceptoRef = useRef<HTMLInputElement>(null);
+  const pctRef = useRef<HTMLInputElement>(null);
+  const montoRef = useRef<HTMLInputElement>(null);
+  const isTabNavigatingRef = useRef(false);
+
+  useEffect(() => {
+    if (focusField === "pct") {
+      pctRef.current?.focus();
+      pctRef.current?.select();
+    } else if (focusField === "monto") {
+      montoRef.current?.focus();
+      montoRef.current?.select();
+    } else {
+      conceptoRef.current?.focus();
+    }
+  }, [focusField, focusKey]);
+
+  const handleKeyDown = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    isMonto = false,
+  ) => {
+    if (e.key === "Tab" && isMonto && onTabNavigate) {
+      e.preventDefault();
+      isTabNavigatingRef.current = true;
+      onTabNavigate(e.shiftKey ? "prev" : "next");
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      if (canSave) onSave();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      onCancel();
+    }
+  };
+
+  const inputClassName =
+    "[field-sizing:content] min-w-[2ch] leading-4 align-baseline border-0 bg-transparent p-0 m-0 text-xs font-medium text-[#344054] placeholder:text-[#98a2b3] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0";
+
+  return (
+    <tr
+      onClick={(e) => e.stopPropagation()}
+      onBlur={(e) => {
+        if (isTabNavigatingRef.current) {
+          isTabNavigatingRef.current = false;
+          return;
+        }
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          if (canSave) {
+            onSave();
+          } else {
+            onCancel();
+          }
+        }
+      }}
+      className="bg-white transition-colors"
+    >
+      <td className="py-2 pr-4 pl-7">
+        <span className="flex w-full items-baseline">
+          <input
+            ref={conceptoRef}
+            type="text"
+            placeholder="Concepto..."
+            value={concepto}
+            onChange={(e) => onConceptoChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            aria-label="Concepto del gasto"
+            className={`${inputClassName} w-full text-left`}
+          />
+        </span>
+      </td>
+      <td className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]">
+        <span className="inline-flex items-baseline justify-end">
+          <input
+            ref={pctRef}
+            type="text"
+            inputMode="decimal"
+            placeholder="0.0"
+            value={pct}
+            onChange={(e) => onPctChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            aria-label="Porcentaje del gasto"
+            className={`${inputClassName} text-right tabular-nums`}
+          />
+          <span>%</span>
+        </span>
+      </td>
+      <td className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
+        <span className="inline-flex items-baseline justify-end text-[#344054]">
+          <span>- $</span>
+          <input
+            ref={montoRef}
+            type="text"
+            inputMode="numeric"
+            placeholder="0"
+            value={monto}
+            onChange={(e) => onMontoChange(e.target.value)}
+            onKeyDown={(e) => handleKeyDown(e, true)}
+            aria-label="Importe del gasto"
+            className={`${inputClassName} text-right tabular-nums`}
+          />
+        </span>
+      </td>
+    </tr>
+  );
+}
+
 export function IngresosDonutChart({
   resumen,
   deducciones,
   onGuardarInline,
   embedded = false,
 }: IngresosDonutChartProps) {
-  const [baseMode, setBaseMode] = useState<BaseMode>("percibido");
+  const {
+    gastosExtraMes,
+    agregarGastoExtra,
+    editarGastoExtra,
+    eliminarGastoExtra,
+    categoriasGasto,
+    selectedMes,
+  } = useSurData();
+  const [showAddExtraForm, setShowAddExtraForm] = useState(false);
+  const [newExtraConcepto, setNewExtraConcepto] = useState("");
+  const [newExtraPct, setNewExtraPct] = useState("");
+  const [newExtraMonto, setNewExtraMonto] = useState("");
+  const [editingExtraId, setEditingExtraId] = useState<string | null>(null);
+  const [editExtraConcepto, setEditExtraConcepto] = useState("");
+  const [editExtraPct, setEditExtraPct] = useState("");
+  const [editExtraMonto, setEditExtraMonto] = useState("");
+  const [extraFocusField, setExtraFocusField] =
+    useState<ExtraFocusField>("concepto");
+  const [extraFocusKey, setExtraFocusKey] = useState(0);
   const [draftState, setDraftState] = useState<InlineDraft | null>(null);
   const [editingState, setEditingState] = useState<{
     mes: MesPool;
@@ -237,6 +396,8 @@ export function IngresosDonutChart({
   } | null>(null);
   const [editingInput, setEditingInput] = useState("");
   const snapshotRef = useRef<InlineDraft | null>(null);
+  const committedViaKeyRef = useRef(false);
+  const [selectAllOnFocus, setSelectAllOnFocus] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const resetTriggerRef = useRef<HTMLButtonElement>(null);
   const resetPopoverRef = useRef<HTMLDivElement>(null);
@@ -357,15 +518,17 @@ export function IngresosDonutChart({
     ? activeDraft.gastosExtraordinarios
     : resumen.gastosExtraordinarios;
 
-  const activeBaseAmount =
-    baseMode === "facturado" ? effectiveFacturado : effectiveCobrado;
+  const activeBaseAmount = effectiveCobrado;
   const comAmount = Math.round(activeBaseAmount * (effectiveComPct / 100));
   const fidAmount = Math.round(activeBaseAmount * (effectiveFidPct / 100));
   const servAmount = Math.round(activeBaseAmount * (effectiveServPct / 100));
-  const totalDeduccionesLive =
-    comAmount + fidAmount + servAmount + effectiveGastosExtra;
-  const netoLive = activeBaseAmount - totalDeduccionesLive;
+  const gastosFijos = resumen.gastosFijos;
+  const extraordinariosDisplay = Math.max(0, effectiveGastosExtra - gastosFijos);
+  const deduccionesSubtotalLive = comAmount + fidAmount + servAmount;
+  const netoLive =
+    activeBaseAmount - (deduccionesSubtotalLive + extraordinariosDisplay);
   const isNetoPositivo = netoLive >= 0;
+  const pendienteACobrar = Math.max(0, effectiveFacturado - effectiveCobrado);
   const hasAnyValue =
     effectiveFacturado > 0 ||
     effectiveCobrado > 0 ||
@@ -374,23 +537,10 @@ export function IngresosDonutChart({
     effectiveServPct > 0 ||
     effectiveGastosExtra > 0;
 
-  const isDirty =
-    activeDraft !== null &&
-    (Math.round(activeDraft.facturadoTotal) !== resumen.facturadoTotal ||
-      Math.round(activeDraft.cobradoNeto) !== resumen.cobradoNeto ||
-      Math.abs(
-        activeDraft.comercializadoraPct -
-          deducciones.comercializadoraMantenimiento,
-      ) > 0.001 ||
-      Math.abs(activeDraft.fiduciarioPct - deducciones.fiduciario) > 0.001 ||
-      Math.abs(
-        activeDraft.serviciosPct - deducciones.prestadoraServiciosSeguros,
-      ) > 0.001 ||
-      Math.round(activeDraft.gastosExtraordinarios) !==
-        resumen.gastosExtraordinarios);
-
-  const totalGastosPct =
-    activeBaseAmount > 0 ? (totalDeduccionesLive / activeBaseAmount) * 100 : 0;
+  const deduccionesSubtotalPct =
+    activeBaseAmount > 0
+      ? (deduccionesSubtotalLive / activeBaseAmount) * 100
+      : 0;
 
   const rawPctEgresos: Array<Omit<EgresoPctItem, "percent">> = [
     {
@@ -421,8 +571,15 @@ export function IngresosDonutChart({
     percent: activeBaseAmount > 0 ? (item.amount / activeBaseAmount) * 100 : 0,
   }));
 
-  const gastosExtraPercent =
-    activeBaseAmount > 0 ? (effectiveGastosExtra / activeBaseAmount) * 100 : 0;
+  const extraordinariosPercent =
+    activeBaseAmount > 0 ? (extraordinariosDisplay / activeBaseAmount) * 100 : 0;
+
+  const categoriasDisponibles = categoriasGasto.filter(
+    (c) => c !== "Alicuotas del Pool",
+  );
+  const extraordinariosItems = gastosExtraMes.filter(
+    (g) => getAlicuotaKey(g) === null && (g.frecuencia ?? "Unico") === "Unico",
+  );
 
   const netoPctExact =
     activeBaseAmount > 0 ? (netoLive / activeBaseAmount) * 100 : 0;
@@ -447,7 +604,7 @@ export function IngresosDonutChart({
         initialText = String(Math.max(0, Math.round(effectiveCobrado)));
         break;
       case "totalDeducciones":
-        initialText = String(Math.max(0, Math.round(totalDeduccionesLive)));
+        initialText = String(Math.max(0, Math.round(deduccionesSubtotalLive)));
         break;
       case "comPct":
         initialText = effectiveComPct.toFixed(1);
@@ -468,7 +625,7 @@ export function IngresosDonutChart({
         initialText = String(Math.max(0, Math.round(servAmount)));
         break;
       case "gastos":
-        initialText = String(Math.max(0, Math.round(effectiveGastosExtra)));
+        initialText = String(Math.max(0, Math.round(extraordinariosDisplay)));
         break;
     }
 
@@ -522,12 +679,11 @@ export function IngresosDonutChart({
         next.cobradoNeto = Math.max(0, Math.round(parsed));
         break;
       case "totalDeducciones": {
-        const targetTotal = Math.max(0, Math.round(parsed));
-        if (targetTotal <= 0) {
+        const targetPctTotal = Math.max(0, Math.round(parsed));
+        if (targetPctTotal <= 0) {
           next.comercializadoraPct = 0;
           next.fiduciarioPct = 0;
           next.serviciosPct = 0;
-          next.gastosExtraordinarios = 0;
           break;
         }
 
@@ -535,10 +691,7 @@ export function IngresosDonutChart({
           snapshotRef.current && snapshotRef.current.mes === resumen.mes
             ? snapshotRef.current
             : base;
-        const refBase =
-          baseMode === "facturado"
-            ? refDraft.facturadoTotal
-            : refDraft.cobradoNeto;
+        const refBase = refDraft.cobradoNeto;
         const refComAmt = Math.round(
           refBase * (refDraft.comercializadoraPct / 100),
         );
@@ -546,19 +699,14 @@ export function IngresosDonutChart({
         const refServAmt = Math.round(refBase * (refDraft.serviciosPct / 100));
         const pctSum = refComAmt + refFidAmt + refServAmt;
 
-        if (targetTotal >= pctSum) {
-          next.comercializadoraPct = refDraft.comercializadoraPct;
-          next.fiduciarioPct = refDraft.fiduciarioPct;
-          next.serviciosPct = refDraft.serviciosPct;
-          next.gastosExtraordinarios = Math.round(targetTotal - pctSum);
-        } else if (refBase > 0 && pctSum > 0) {
-          const ratio = targetTotal / pctSum;
+        if (refBase > 0 && pctSum > 0) {
+          const ratio = targetPctTotal / pctSum;
           const amounts = [
             Math.round(refComAmt * ratio),
             Math.round(refFidAmt * ratio),
             Math.round(refServAmt * ratio),
           ];
-          const diff = targetTotal - (amounts[0] + amounts[1] + amounts[2]);
+          const diff = targetPctTotal - (amounts[0] + amounts[1] + amounts[2]);
           if (diff !== 0) {
             const refAmts = [refComAmt, refFidAmt, refServAmt];
             let largestIdx = 0;
@@ -581,18 +729,11 @@ export function IngresosDonutChart({
             0,
             Math.min(100, (amounts[2] / refBase) * 100),
           );
-          next.gastosExtraordinarios = 0;
-        } else {
-          next.comercializadoraPct = 0;
-          next.fiduciarioPct = 0;
-          next.serviciosPct = 0;
-          next.gastosExtraordinarios = targetTotal;
         }
         break;
       }
       case "comAmt": {
-        const currentBase =
-          baseMode === "facturado" ? base.facturadoTotal : base.cobradoNeto;
+        const currentBase = base.cobradoNeto;
         if (currentBase <= 0) return;
         const clampedAmt = Math.max(0, Math.round(parsed));
         next.comercializadoraPct = Math.max(
@@ -602,8 +743,7 @@ export function IngresosDonutChart({
         break;
       }
       case "fidAmt": {
-        const currentBase =
-          baseMode === "facturado" ? base.facturadoTotal : base.cobradoNeto;
+        const currentBase = base.cobradoNeto;
         if (currentBase <= 0) return;
         const clampedAmt = Math.max(0, Math.round(parsed));
         next.fiduciarioPct = Math.max(
@@ -613,8 +753,7 @@ export function IngresosDonutChart({
         break;
       }
       case "servAmt": {
-        const currentBase =
-          baseMode === "facturado" ? base.facturadoTotal : base.cobradoNeto;
+        const currentBase = base.cobradoNeto;
         if (currentBase <= 0) return;
         const clampedAmt = Math.max(0, Math.round(parsed));
         next.serviciosPct = Math.max(
@@ -624,11 +763,147 @@ export function IngresosDonutChart({
         break;
       }
       case "gastos":
-        next.gastosExtraordinarios = Math.max(0, Math.round(parsed));
+        next.gastosExtraordinarios =
+          gastosFijos + Math.max(0, Math.round(parsed));
         break;
     }
 
     setDraftState(next);
+  };
+
+  const handleAmountInputFocus = (e: React.FocusEvent<HTMLInputElement>) => {
+    if (selectAllOnFocus || e.currentTarget.value === "0") {
+      e.currentTarget.select();
+    }
+    if (selectAllOnFocus) {
+      setSelectAllOnFocus(false);
+    }
+  };
+
+  type ImporteTarget =
+    | {
+        kind: "field";
+        field: "facturado" | "cobrado" | "comAmt" | "fidAmt" | "servAmt";
+      }
+    | { kind: "extra"; id: string }
+    | { kind: "extra-new" };
+
+  const importeTargets: ImporteTarget[] = [
+    { kind: "field", field: "facturado" },
+    { kind: "field", field: "cobrado" },
+    ...(activeBaseAmount > 0
+      ? ([
+          { kind: "field", field: "comAmt" },
+          { kind: "field", field: "fidAmt" },
+          { kind: "field", field: "servAmt" },
+        ] as ImporteTarget[])
+      : []),
+    ...extraordinariosItems.map(
+      (item): ImporteTarget => ({ kind: "extra", id: item.id }),
+    ),
+    ...(showAddExtraForm ? ([{ kind: "extra-new" }] as ImporteTarget[]) : []),
+  ];
+
+  const activateImporteTarget = (target: ImporteTarget) => {
+    if (target.kind === "field") {
+      setSelectAllOnFocus(true);
+      startEditing(target.field);
+      return;
+    }
+    if (target.kind === "extra") {
+      const item = extraordinariosItems.find((g) => g.id === target.id);
+      if (item) {
+        setEditingState(null);
+        startEditingExtraInline(item, "monto");
+      }
+      return;
+    }
+    setEditingState(null);
+    setEditingExtraId(null);
+    setExtraFocusField("monto");
+    setExtraFocusKey((k) => k + 1);
+  };
+
+  const navigateImporteTarget = (
+    currentIdx: number,
+    direction: "next" | "prev",
+  ) => {
+    const nextIdx = direction === "next" ? currentIdx + 1 : currentIdx - 1;
+    if (nextIdx < 0 || nextIdx >= importeTargets.length) {
+      setEditingState(null);
+      return;
+    }
+    activateImporteTarget(importeTargets[nextIdx]);
+  };
+
+  const handleExtraTabNavigate = (
+    current: { kind: "extra"; id: string } | { kind: "extra-new" },
+    canSave: boolean,
+    onCommit: () => void,
+    onDiscard: () => void,
+    direction: "next" | "prev",
+  ) => {
+    const currentIdx = importeTargets.findIndex((t) =>
+      current.kind === "extra"
+        ? t.kind === "extra" && t.id === current.id
+        : t.kind === "extra-new",
+    );
+    if (canSave) {
+      onCommit();
+    } else {
+      onDiscard();
+    }
+    if (currentIdx === -1) return;
+    const nextIdx = direction === "next" ? currentIdx + 1 : currentIdx - 1;
+    if (nextIdx < 0 || nextIdx >= importeTargets.length) {
+      return;
+    }
+    activateImporteTarget(importeTargets[nextIdx]);
+  };
+
+  useEffect(() => {
+    committedViaKeyRef.current = false;
+  }, [editingField]);
+
+  const commitInlineDraft = (draftToSave?: InlineDraft | null) => {
+    const target = draftToSave ?? activeDraft;
+    if (!target || target.mes !== resumen.mes) return;
+    const changed =
+      Math.round(target.facturadoTotal) !== resumen.facturadoTotal ||
+      Math.round(target.cobradoNeto) !== resumen.cobradoNeto ||
+      Math.abs(
+        target.comercializadoraPct - deducciones.comercializadoraMantenimiento,
+      ) > 0.001 ||
+      Math.abs(target.fiduciarioPct - deducciones.fiduciario) > 0.001 ||
+      Math.abs(
+        target.serviciosPct - deducciones.prestadoraServiciosSeguros,
+      ) > 0.001 ||
+      Math.round(target.gastosExtraordinarios) !==
+        resumen.gastosExtraordinarios;
+    if (changed) {
+      onGuardarInline?.({
+        mes: resumen.mes,
+        facturadoTotal: Math.max(0, Math.round(target.facturadoTotal)),
+        cobradoNeto: Math.max(0, Math.round(target.cobradoNeto)),
+        comercializadoraMantenimiento: target.comercializadoraPct,
+        fiduciario: target.fiduciarioPct,
+        prestadoraServiciosSeguros: target.serviciosPct,
+        gastosExtraordinarios: Math.max(
+          0,
+          Math.round(target.gastosExtraordinarios),
+        ),
+      });
+    }
+    setDraftState(null);
+  };
+
+  const handleFieldBlur = (field: EditingField) => {
+    if (committedViaKeyRef.current) {
+      committedViaKeyRef.current = false;
+      return;
+    }
+    commitInlineDraft();
+    setEditingState((prev) => (prev?.field === field ? null : prev));
   };
 
   const handleInputKeyDown = (
@@ -649,13 +924,29 @@ export function IngresosDonutChart({
       }
     }
 
+    if (e.key === "Tab") {
+      const currentIdx = importeTargets.findIndex(
+        (t) => t.kind === "field" && t.field === field,
+      );
+      if (currentIdx !== -1) {
+        e.preventDefault();
+        committedViaKeyRef.current = true;
+        commitInlineDraft();
+        navigateImporteTarget(currentIdx, e.shiftKey ? "prev" : "next");
+        return;
+      }
+    }
+
     if (e.key === "Enter") {
       e.preventDefault();
+      committedViaKeyRef.current = true;
+      commitInlineDraft();
       setEditingState(null);
       return;
     }
     if (e.key === "Escape") {
       e.preventDefault();
+      committedViaKeyRef.current = true;
       const snap = snapshotRef.current;
       if (snap && snap.mes === resumen.mes) {
         setDraftState((prev) => {
@@ -690,26 +981,6 @@ export function IngresosDonutChart({
     }
   };
 
-  const handleGuardar = () => {
-    if (!isDirty) return;
-    onGuardarInline?.({
-      mes: resumen.mes,
-      facturadoTotal: Math.max(0, Math.round(effectiveFacturado)),
-      cobradoNeto: Math.max(0, Math.round(effectiveCobrado)),
-      comercializadoraMantenimiento: effectiveComPct,
-      fiduciario: effectiveFidPct,
-      prestadoraServiciosSeguros: effectiveServPct,
-      gastosExtraordinarios: Math.max(0, Math.round(effectiveGastosExtra)),
-    });
-    setEditingState(null);
-    setDraftState(null);
-  };
-
-  const handleDescartar = () => {
-    setEditingState(null);
-    setDraftState(null);
-  };
-
   const buildBaseDraft = (): InlineDraft =>
     activeDraft ?? {
       mes: resumen.mes,
@@ -723,7 +994,7 @@ export function IngresosDonutChart({
 
   const handleResetAll = () => {
     setEditingState(null);
-    setDraftState({
+    commitInlineDraft({
       mes: resumen.mes,
       facturadoTotal: 0,
       cobradoNeto: 0,
@@ -736,7 +1007,7 @@ export function IngresosDonutChart({
 
   const handleResetFacturado = () => {
     setEditingState(null);
-    setDraftState({
+    commitInlineDraft({
       ...buildBaseDraft(),
       facturadoTotal: 0,
     });
@@ -744,7 +1015,7 @@ export function IngresosDonutChart({
 
   const handleResetCobrado = () => {
     setEditingState(null);
-    setDraftState({
+    commitInlineDraft({
       ...buildBaseDraft(),
       cobradoNeto: 0,
     });
@@ -752,12 +1023,11 @@ export function IngresosDonutChart({
 
   const handleResetTotalDeducciones = () => {
     setEditingState(null);
-    setDraftState({
+    commitInlineDraft({
       ...buildBaseDraft(),
       comercializadoraPct: 0,
       fiduciarioPct: 0,
       serviciosPct: 0,
-      gastosExtraordinarios: 0,
     });
   };
 
@@ -767,31 +1037,127 @@ export function IngresosDonutChart({
     if (key === "comercializadora") next.comercializadoraPct = 0;
     if (key === "fiduciario") next.fiduciarioPct = 0;
     if (key === "servicios") next.serviciosPct = 0;
-    setDraftState(next);
+    commitInlineDraft(next);
   };
 
   const handleResetGastosExtra = () => {
     setEditingState(null);
-    setDraftState({
+    commitInlineDraft({
       ...buildBaseDraft(),
-      gastosExtraordinarios: 0,
+      gastosExtraordinarios: gastosFijos,
     });
   };
 
-  const handleBaseModeChange = (mode: BaseMode) => {
-    if (mode === baseMode) return;
-    setEditingState(null);
-    setBaseMode(mode);
+  const handleExtraPctChange = (
+    raw: string,
+    setPct: (v: string) => void,
+    setMonto: (v: string) => void,
+  ) => {
+    const cleaned = sanitizeDecimal(raw);
+    setPct(cleaned);
+    if (cleaned === "") {
+      setMonto("");
+      return;
+    }
+    const parsedPct = parsePctInput(cleaned);
+    if (parsedPct === null) return;
+    const computedMonto = Math.max(
+      0,
+      Math.round((parsedPct / 100) * activeBaseAmount),
+    );
+    setMonto(String(computedMonto));
   };
 
-  const primaryField: EditingField =
-    baseMode === "facturado" ? "facturado" : "cobrado";
-  const primaryTitle =
-    baseMode === "facturado" ? "Total facturado" : "Ingreso percibido";
-  const primaryAmount =
-    baseMode === "facturado" ? effectiveFacturado : effectiveCobrado;
-  const handleResetPrimary =
-    baseMode === "facturado" ? handleResetFacturado : handleResetCobrado;
+  const handleExtraMontoChange = (
+    raw: string,
+    setMonto: (v: string) => void,
+    setPct: (v: string) => void,
+  ) => {
+    const cleaned = sanitizeDigits(raw);
+    setMonto(cleaned);
+    if (cleaned === "") {
+      setPct("");
+      return;
+    }
+    const parsedMonto = Number(cleaned);
+    if (!Number.isFinite(parsedMonto)) return;
+    const computedPct =
+      activeBaseAmount > 0 ? (parsedMonto / activeBaseAmount) * 100 : 0;
+    setPct(computedPct.toFixed(1));
+  };
+
+  const handleAgregarExtraInline = (keepOpen = false) => {
+    const concepto = newExtraConcepto.trim();
+    const parsedMonto = Number(sanitizeDigits(newExtraMonto));
+    if (!concepto || !Number.isFinite(parsedMonto) || parsedMonto <= 0) return;
+
+    agregarGastoExtra({
+      mes: selectedMes,
+      fecha: new Date().toISOString().slice(0, 10),
+      concepto,
+      categoria: categoriasDisponibles[0] || "Mantenimiento Edilicio",
+      depto: "Pool Completo",
+      monto: Math.round(parsedMonto),
+      comprobante: "Carga inline Resumen",
+      responsable: "Administración",
+      frecuencia: "Unico",
+      modalidad: "Fijo",
+    });
+
+    setNewExtraConcepto("");
+    setNewExtraPct("");
+    setNewExtraMonto("");
+    setShowAddExtraForm(keepOpen);
+    setDraftState(null);
+  };
+
+  const startEditingExtraInline = (
+    item: {
+      id: string;
+      concepto: string;
+      monto: number;
+    },
+    field: ExtraFocusField = "concepto",
+  ) => {
+    setShowAddExtraForm(false);
+    setEditingExtraId(item.id);
+    setExtraFocusField(field);
+    setExtraFocusKey((k) => k + 1);
+    setEditExtraConcepto(item.concepto);
+    const roundedMonto = Math.max(0, Math.round(item.monto));
+    setEditExtraMonto(String(roundedMonto));
+    const initialPct =
+      activeBaseAmount > 0 ? (roundedMonto / activeBaseAmount) * 100 : 0;
+    setEditExtraPct(initialPct.toFixed(1));
+  };
+
+  const handleEditarExtraInline = () => {
+    if (!editingExtraId) return;
+    const concepto = editExtraConcepto.trim();
+    const parsedMonto = Number(sanitizeDigits(editExtraMonto));
+    if (!concepto || !Number.isFinite(parsedMonto) || parsedMonto <= 0) return;
+
+    editarGastoExtra(editingExtraId, {
+      concepto,
+      monto: Math.round(parsedMonto),
+    });
+
+    setEditingExtraId(null);
+    setEditExtraConcepto("");
+    setEditExtraPct("");
+    setEditExtraMonto("");
+    setDraftState(null);
+  };
+
+  const canSaveNewExtra =
+    Boolean(newExtraConcepto.trim()) &&
+    Number(sanitizeDigits(newExtraMonto)) > 0;
+  const cancelNewExtra = () => {
+    setShowAddExtraForm(false);
+    setNewExtraConcepto("");
+    setNewExtraPct("");
+    setNewExtraMonto("");
+  };
 
   return (
     <div className={embedded ? "relative h-full" : "relative"}>
@@ -808,38 +1174,6 @@ export function IngresosDonutChart({
               Resumen
             </h2>
             <div className="flex items-center gap-1.5">
-              <div
-                role="tablist"
-                aria-label="Base de cálculo"
-                className="inline-flex items-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] p-0.5"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={baseMode === "percibido"}
-                  onClick={() => handleBaseModeChange("percibido")}
-                  className={
-                    baseMode === "percibido"
-                      ? "rounded-md bg-white px-3 py-1 text-xs font-medium text-[#101828] shadow-xs"
-                      : "rounded-md px-3 py-1 text-xs font-medium text-[#667085] transition-colors hover:text-[#101828]"
-                  }
-                >
-                  Percibido
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={baseMode === "facturado"}
-                  onClick={() => handleBaseModeChange("facturado")}
-                  className={
-                    baseMode === "facturado"
-                      ? "rounded-md bg-white px-3 py-1 text-xs font-medium text-[#101828] shadow-xs"
-                      : "rounded-md px-3 py-1 text-xs font-medium text-[#667085] transition-colors hover:text-[#101828]"
-                  }
-                >
-                  Facturado
-                </button>
-              </div>
               {hasAnyValue && (
                 <button
                   ref={resetTriggerRef}
@@ -921,31 +1255,27 @@ export function IngresosDonutChart({
           <tbody className="divide-y divide-[#eaecf0]">
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
               <td className="px-4 py-2.5">
-                <p className="font-medium text-[#101828]">{primaryTitle}</p>
+                <p className="font-medium text-[#475467]">Ingreso facturado</p>
               </td>
-              <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#667085]">
-                100.0%
+              <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#98a2b3]">
+                —
               </td>
               <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
-                {editingField === primaryField ? (
-                  <span className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5">
+                {editingField === "facturado" ? (
+                  <span className="inline-flex items-baseline justify-end">
                     <span>+ $</span>
                     <input
                       type="text"
                       inputMode="numeric"
                       autoFocus
                       value={editingInput}
-                      onFocus={(e) => {
-                        if (e.currentTarget.value === "0") {
-                          e.currentTarget.select();
-                        }
-                      }}
+                      onFocus={handleAmountInputFocus}
                       onChange={(e) =>
-                        handleInputChange(primaryField, e.target.value)
+                        handleInputChange("facturado", e.target.value)
                       }
-                      onKeyDown={(e) => handleInputKeyDown(primaryField, e)}
-                      onBlur={() => setEditingState(null)}
-                      aria-label={`Editar ${primaryTitle.toLowerCase()}`}
+                      onKeyDown={(e) => handleInputKeyDown("facturado", e)}
+                      onBlur={() => handleFieldBlur("facturado")}
+                      aria-label="Editar ingreso facturado"
                       className="[field-sizing:content] min-w-[1ch] leading-5 align-baseline border-0 bg-transparent p-0 m-0 text-right font-medium text-[#465fff] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
                     />
                   </span>
@@ -953,20 +1283,74 @@ export function IngresosDonutChart({
                   <>
                     <button
                       type="button"
-                      onClick={() => startEditing(primaryField)}
+                      onClick={() => startEditing("facturado")}
                       className="inline cursor-text border-0 bg-transparent p-0 m-0 leading-5 align-baseline text-right font-medium text-[#465fff] tabular-nums transition-opacity hover:opacity-80 focus:outline-none"
                     >
-                      + ${primaryAmount.toLocaleString("es-AR")}
+                      + ${effectiveFacturado.toLocaleString("es-AR")}
                     </button>
-                    {primaryAmount > 0 && (
+                    {effectiveFacturado > 0 && (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleResetPrimary();
+                          handleResetFacturado();
                         }}
                         title="Resetear a 0"
-                        aria-label="Resetear valor a 0"
+                        aria-label="Resetear ingreso facturado a 0"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </>
+                )}
+              </td>
+            </tr>
+
+            <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
+              <td className="px-4 py-2.5">
+                <p className="font-medium text-[#101828]">Ingreso percibido</p>
+              </td>
+              <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#667085]">
+                100.0%
+              </td>
+              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
+                {editingField === "cobrado" ? (
+                  <span className="inline-flex items-baseline justify-end">
+                    <span>+ $</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      autoFocus
+                      value={editingInput}
+                      onFocus={handleAmountInputFocus}
+                      onChange={(e) =>
+                        handleInputChange("cobrado", e.target.value)
+                      }
+                      onKeyDown={(e) => handleInputKeyDown("cobrado", e)}
+                      onBlur={() => handleFieldBlur("cobrado")}
+                      aria-label="Editar ingreso percibido"
+                      className="[field-sizing:content] min-w-[1ch] leading-5 align-baseline border-0 bg-transparent p-0 m-0 text-right font-medium text-[#465fff] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
+                    />
+                  </span>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => startEditing("cobrado")}
+                      className="inline cursor-text border-0 bg-transparent p-0 m-0 leading-5 align-baseline text-right font-medium text-[#465fff] tabular-nums transition-opacity hover:opacity-80 focus:outline-none"
+                    >
+                      + ${effectiveCobrado.toLocaleString("es-AR")}
+                    </button>
+                    {effectiveCobrado > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleResetCobrado();
+                        }}
+                        title="Resetear a 0"
+                        aria-label="Resetear ingreso percibido a 0"
                         className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
@@ -984,11 +1368,11 @@ export function IngresosDonutChart({
                 </p>
               </td>
               <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums text-[#667085]">
-                {totalGastosPct.toFixed(1)}%
+                {deduccionesSubtotalPct.toFixed(1)}%
               </td>
               <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
                 {editingField === "totalDeducciones" ? (
-                  <span className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5">
+                  <span className="inline-flex items-baseline justify-end">
                     <span>- $</span>
                     <input
                       type="text"
@@ -1006,7 +1390,7 @@ export function IngresosDonutChart({
                       onKeyDown={(e) =>
                         handleInputKeyDown("totalDeducciones", e)
                       }
-                      onBlur={() => setEditingState(null)}
+                      onBlur={() => handleFieldBlur("totalDeducciones")}
                       aria-label="Editar total de gastos y deducciones"
                       className="[field-sizing:content] min-w-[1ch] leading-5 align-baseline border-0 bg-transparent p-0 m-0 text-right font-medium text-[#475467] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
                     />
@@ -1018,9 +1402,9 @@ export function IngresosDonutChart({
                       onClick={() => startEditing("totalDeducciones")}
                       className="inline cursor-text border-0 bg-transparent p-0 m-0 leading-5 align-baseline text-right font-medium text-[#475467] tabular-nums transition-opacity hover:opacity-80 focus:outline-none"
                     >
-                      - ${totalDeduccionesLive.toLocaleString("es-AR")}
+                      - ${deduccionesSubtotalLive.toLocaleString("es-AR")}
                     </button>
-                    {totalDeduccionesLive > 0 && (
+                    {comAmount + fidAmount + servAmount > 0 && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1042,30 +1426,31 @@ export function IngresosDonutChart({
             <EgresoPctRows
               items={pctEgresos}
               canEditAmount={activeBaseAmount > 0}
-              baseLabel={primaryTitle}
+              baseLabel="Ingreso percibido"
               editingField={editingField}
               editingInput={editingInput}
               onStartEditing={startEditing}
               onInputChange={handleInputChange}
               onInputKeyDown={handleInputKeyDown}
-              onInputBlur={() => setEditingState(null)}
+              onInputBlur={handleFieldBlur}
+              onInputFocus={handleAmountInputFocus}
               onResetItem={handleResetPctItem}
             />
 
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
-              <td className="py-2 pr-4 pl-7">
-                <p className="text-xs font-normal text-[#667085]">
-                  Gastos Fijos / Extraordinarios
+              <td className="px-4 py-2.5">
+                <p className="font-medium text-[#101828]">
+                  Gastos extraordinarios
                 </p>
               </td>
-              <td className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]">
-                <span>{gastosExtraPercent.toFixed(1)}%</span>
+              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums text-[#667085]">
+                {extraordinariosPercent.toFixed(1)}%
               </td>
-              <td className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
+              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
                 {editingField === "gastos" ? (
                   <span
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5 text-[#344054]"
+                    className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5"
                   >
                     <span>- $</span>
                     <input
@@ -1082,9 +1467,9 @@ export function IngresosDonutChart({
                         handleInputChange("gastos", e.target.value)
                       }
                       onKeyDown={(e) => handleInputKeyDown("gastos", e)}
-                      onBlur={() => setEditingState(null)}
-                      aria-label="Editar importe de Gastos Fijos / Extraordinarios"
-                      className="[field-sizing:content] min-w-[1ch] leading-4 align-baseline border-0 bg-transparent p-0 m-0 text-right text-xs font-medium text-[#344054] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
+                      onBlur={() => handleFieldBlur("gastos")}
+                      aria-label="Editar importe de Gastos extraordinarios"
+                      className="[field-sizing:content] min-w-[1ch] leading-5 align-baseline border-0 bg-transparent p-0 m-0 text-right font-medium text-[#475467] outline-none ring-0 focus:border-0 focus:outline-none focus:ring-0 tabular-nums"
                     />
                   </span>
                 ) : (
@@ -1095,11 +1480,11 @@ export function IngresosDonutChart({
                         e.stopPropagation();
                         startEditing("gastos");
                       }}
-                      className="inline cursor-text border-0 bg-transparent p-0 m-0 leading-4 align-baseline text-right text-xs font-medium text-[#667085] tabular-nums transition-opacity hover:opacity-80 focus:outline-none"
+                      className="inline cursor-text border-0 bg-transparent p-0 m-0 leading-5 align-baseline text-right font-medium text-[#475467] tabular-nums transition-opacity hover:opacity-80 focus:outline-none"
                     >
-                      - ${effectiveGastosExtra.toLocaleString("es-AR")}
+                      - ${extraordinariosDisplay.toLocaleString("es-AR")}
                     </button>
-                    {effectiveGastosExtra > 0 && (
+                    {extraordinariosDisplay > 0 && (
                       <button
                         type="button"
                         onClick={(e) => {
@@ -1117,6 +1502,191 @@ export function IngresosDonutChart({
                 )}
               </td>
             </tr>
+
+            {extraordinariosItems.map((item) => {
+              const itemPercent =
+                activeBaseAmount > 0
+                  ? (item.monto / activeBaseAmount) * 100
+                  : 0;
+
+              if (editingExtraId === item.id) {
+                const canSaveEdit =
+                  Boolean(editExtraConcepto.trim()) &&
+                  Number(sanitizeDigits(editExtraMonto)) > 0;
+                const cancelEdit = () => {
+                  setEditingExtraId(null);
+                  setEditExtraConcepto("");
+                  setEditExtraPct("");
+                  setEditExtraMonto("");
+                };
+                return (
+                  <GastoExtraInlineRow
+                    key={item.id}
+                    concepto={editExtraConcepto}
+                    pct={editExtraPct}
+                    monto={editExtraMonto}
+                    focusField={extraFocusField}
+                    focusKey={extraFocusKey}
+                    canSave={canSaveEdit}
+                    onConceptoChange={setEditExtraConcepto}
+                    onPctChange={(raw) =>
+                      handleExtraPctChange(
+                        raw,
+                        setEditExtraPct,
+                        setEditExtraMonto,
+                      )
+                    }
+                    onMontoChange={(raw) =>
+                      handleExtraMontoChange(
+                        raw,
+                        setEditExtraMonto,
+                        setEditExtraPct,
+                      )
+                    }
+                    onSave={handleEditarExtraInline}
+                    onCancel={cancelEdit}
+                    onTabNavigate={(dir) =>
+                      handleExtraTabNavigate(
+                        { kind: "extra", id: item.id },
+                        canSaveEdit,
+                        handleEditarExtraInline,
+                        cancelEdit,
+                        dir,
+                      )
+                    }
+                  />
+                );
+              }
+
+              return (
+                <tr
+                  key={item.id}
+                  onClick={() => startEditingExtraInline(item, "concepto")}
+                  className="group cursor-pointer bg-white transition-colors hover:bg-[#f9fafb]"
+                >
+                  <td className="py-2 pr-4 pl-7">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p
+                        className="truncate text-xs font-normal text-[#667085]"
+                        title={
+                          item.categoria
+                            ? `${item.concepto} · ${item.categoria}`
+                            : item.concepto
+                        }
+                      >
+                        {item.concepto}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEditingExtraInline(item, "concepto");
+                        }}
+                        title="Editar gasto"
+                        aria-label={`Editar ${item.concepto}`}
+                        className="shrink-0 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#465fff] focus:opacity-100 group-hover:opacity-100"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </td>
+                  <td
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEditingExtraInline(item, "pct");
+                    }}
+                    className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]"
+                  >
+                    <span>{itemPercent.toFixed(1)}%</span>
+                  </td>
+                  <td
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startEditingExtraInline(item, "monto");
+                    }}
+                    className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]"
+                  >
+                    - ${item.monto.toLocaleString("es-AR")}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        eliminarGastoExtra(item.id);
+                        setDraftState(null);
+                      }}
+                      title="Eliminar gasto"
+                      aria-label={`Eliminar ${item.concepto}`}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#b42318] focus:opacity-100 group-hover:opacity-100"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+
+            {showAddExtraForm && (
+              <GastoExtraInlineRow
+                concepto={newExtraConcepto}
+                pct={newExtraPct}
+                monto={newExtraMonto}
+                focusField={extraFocusField}
+                focusKey={extraFocusKey}
+                canSave={canSaveNewExtra}
+                onConceptoChange={setNewExtraConcepto}
+                onPctChange={(raw) =>
+                  handleExtraPctChange(raw, setNewExtraPct, setNewExtraMonto)
+                }
+                onMontoChange={(raw) =>
+                  handleExtraMontoChange(raw, setNewExtraMonto, setNewExtraPct)
+                }
+                onSave={() => handleAgregarExtraInline(false)}
+                onCancel={cancelNewExtra}
+                onTabNavigate={(dir) =>
+                  handleExtraTabNavigate(
+                    { kind: "extra-new" },
+                    canSaveNewExtra,
+                    () => handleAgregarExtraInline(false),
+                    cancelNewExtra,
+                    dir,
+                  )
+                }
+              />
+            )}
+
+            <tr className="bg-white">
+              <td colSpan={3} className="py-2 pr-8 pl-7">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (showAddExtraForm) {
+                      const canSaveCurrent =
+                        Boolean(newExtraConcepto.trim()) &&
+                        Number(sanitizeDigits(newExtraMonto)) > 0;
+                      if (canSaveCurrent) {
+                        handleAgregarExtraInline(true);
+                      }
+                      setExtraFocusField("concepto");
+                      setExtraFocusKey((k) => k + 1);
+                      return;
+                    }
+                    setEditingExtraId(null);
+                    setNewExtraConcepto("");
+                    setNewExtraPct("");
+                    setNewExtraMonto("");
+                    setExtraFocusField("concepto");
+                    setExtraFocusKey((k) => k + 1);
+                    setShowAddExtraForm(true);
+                  }}
+                  className="inline-flex items-center gap-1 text-xs text-[#98a2b3] opacity-75 transition-all hover:text-[#465fff] hover:opacity-100"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Agregar gasto extraordinario</span>
+                </button>
+              </td>
+            </tr>
           </tbody>
           </table>
         </div>
@@ -1132,9 +1702,7 @@ export function IngresosDonutChart({
               <tr>
                 <td className="px-4 py-3.5">
                   <p className="font-semibold text-[#101828]">
-                    {baseMode === "percibido"
-                      ? "Neto distribuible"
-                      : "Neto proyectado"}
+                    Neto distribuible
                   </p>
                 </td>
                 <td
@@ -1153,16 +1721,27 @@ export function IngresosDonutChart({
                   {Math.abs(netoLive).toLocaleString("es-AR")}
                 </td>
               </tr>
+              <tr className="border-t border-dashed border-[#e4e7ec]">
+                <td className="px-4 py-2.5">
+                  <p className="text-xs font-normal text-[#667085]">
+                    Pendiente a cobrar
+                  </p>
+                </td>
+                <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#667085]">
+                  —
+                </td>
+                <td
+                  className={`py-2.5 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap ${
+                    pendienteACobrar > 0 ? "text-[#b54708]" : "text-[#667085]"
+                  }`}
+                >
+                  ${pendienteACobrar.toLocaleString("es-AR")}
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
       </section>
-
-      <PendingChangesPopup
-        visible={isDirty}
-        onDiscard={handleDescartar}
-        onSave={handleGuardar}
-      />
 
       {confirmResetOpen &&
         createPortal(

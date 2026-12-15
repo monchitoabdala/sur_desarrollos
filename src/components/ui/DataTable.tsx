@@ -20,6 +20,8 @@ export type SortDirection = "asc" | "desc";
 export interface DataTableColumn<T> {
   key: string;
   header: React.ReactNode;
+  headerAddon?: React.ReactNode;
+  headerReplace?: React.ReactNode;
   align?: "left" | "center" | "right";
   className?: string;
   headerClassName?: string;
@@ -587,8 +589,8 @@ export function DataTable<T>({
                       col.headerClassName ?? ""
                     }`}
                   >
-                    {draggable || sortable ? (
-                      <div className={`relative flex items-center ${flexJustify}`}>
+                    {draggable || sortable || col.headerAddon || col.headerReplace ? (
+                      <div className={`relative flex items-center gap-1.5 ${flexJustify}`}>
                         {draggable && (
                           <GripVertical
                             aria-hidden="true"
@@ -599,7 +601,9 @@ export function DataTable<T>({
                             }`}
                           />
                         )}
-                        {sortable ? (
+                        {col.headerReplace ? (
+                          col.headerReplace
+                        ) : sortable ? (
                           <button
                             type="button"
                             onClick={() => handleSort(col.key)}
@@ -621,6 +625,7 @@ export function DataTable<T>({
                         ) : (
                           col.header
                         )}
+                        {col.headerAddon}
                       </div>
                     ) : (
                       col.header

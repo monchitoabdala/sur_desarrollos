@@ -254,11 +254,9 @@ export function TendenciaAreaChart({
       if (measuredW > 0) {
         setChartWidth(measuredW);
       }
-      if (isFullscreen) {
-        const measuredH = Math.max(H, Math.round(rect.height - padY));
-        setChartHeight(measuredH);
-      } else {
-        setChartHeight(H);
+      const measuredH = Math.round(rect.height - padY);
+      if (measuredH > 0) {
+        setChartHeight(Math.max(isFullscreen ? H : 280, measuredH));
       }
     };
 
@@ -270,9 +268,9 @@ export function TendenciaAreaChart({
         if (measuredW > 0) {
           setChartWidth(measuredW);
         }
-        if (isFullscreen) {
-          const measuredH = Math.max(H, Math.round(entry.contentRect.height));
-          setChartHeight(measuredH);
+        const measuredH = Math.round(entry.contentRect.height);
+        if (measuredH > 0) {
+          setChartHeight(Math.max(isFullscreen ? H : 280, measuredH));
         }
       }
     });
@@ -367,7 +365,7 @@ export function TendenciaAreaChart({
   }, [resumenHistorico, rango, selectedMes, customFrom, customTo]);
 
   const W = Math.max(320, chartWidth);
-  const svgH = isFullscreen ? chartHeight : H;
+  const svgH = chartHeight;
   const padRight = isFullscreen ? 0 : PAD.right;
   const minVal = Math.min(
     0,
@@ -646,7 +644,7 @@ export function TendenciaAreaChart({
     <>
       <div
         ref={placeholderRef}
-        className={embedded ? "h-full" : undefined}
+        className={embedded ? "flex h-full flex-1 flex-col" : undefined}
         style={placeholderHeight !== null ? { height: placeholderHeight } : undefined}
       >
         {isFullscreen && (
@@ -666,8 +664,8 @@ export function TendenciaAreaChart({
           className={
             fsPhase === "idle"
               ? embedded
-                ? "h-full w-full bg-white p-5"
-                : "w-full rounded-xl border border-[#e4e7ec] bg-white p-5"
+                ? "flex h-full w-full flex-col bg-white p-5"
+                : "flex w-full flex-col rounded-xl border border-[#e4e7ec] bg-white p-5"
               : fsPhase === "open"
                 ? "fixed inset-0 z-50 flex flex-col bg-white p-0"
                 : "fixed z-50 flex flex-col overflow-hidden border border-[#e4e7ec] bg-white p-0 transition-[top,left,width,height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
@@ -676,8 +674,8 @@ export function TendenciaAreaChart({
         <div
           className={
             isFullscreen
-              ? "flex flex-col gap-3 border-b border-[#e4e7ec] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
-              : "mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+              ? "flex shrink-0 flex-col gap-3 border-b border-[#e4e7ec] px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+              : "mb-3 flex shrink-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
           }
         >
           <div className="flex items-center gap-2">
@@ -918,8 +916,12 @@ export function TendenciaAreaChart({
 
         <div
           ref={chartContainerRef}
-          className={`relative w-full select-none touch-none ${
-            isFullscreen ? "flex-1 min-h-0 px-4 pt-3" : ""
+          className={`relative select-none touch-none ${
+            isFullscreen
+              ? "mx-4 mt-3 flex-1 min-h-0"
+              : embedded
+                ? "w-full flex-1 min-h-[280px]"
+                : "h-[310px] w-full"
           } ${canPan ? (isDragging ? "cursor-grabbing" : "cursor-grab") : ""}`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
@@ -934,8 +936,7 @@ export function TendenciaAreaChart({
         >
           <svg
             viewBox={`0 0 ${W} ${svgH}`}
-            style={{ height: svgH }}
-            className="block w-full"
+            className="absolute inset-0 block h-full w-full"
             role="img"
             aria-label="Grafico de area de ingresos cobrados y neto distribuible"
           >
@@ -1348,8 +1349,8 @@ export function TendenciaAreaChart({
         <div
           className={
             isFullscreen
-              ? "flex flex-wrap items-center justify-center gap-5 border-t border-[#f2f4f7] py-2.5 text-xs text-[#667085]"
-              : "mt-5 flex flex-wrap items-center justify-center gap-5 pt-1 text-xs text-[#667085]"
+              ? "flex shrink-0 flex-wrap items-center justify-center gap-5 border-t border-[#f2f4f7] py-2.5 text-xs text-[#667085]"
+              : "mt-5 flex shrink-0 flex-wrap items-center justify-center gap-5 pt-1 text-xs text-[#667085]"
           }
         >
           <button

@@ -161,6 +161,7 @@ function EstadoQuickEditPill({
         createPortal(
           <div
             ref={menuRef}
+            data-table-portal="true"
             role="menu"
             onClick={(e) => e.stopPropagation()}
             style={{
@@ -203,6 +204,176 @@ function EstadoQuickEditPill({
                 </button>
               );
             })}
+          </div>,
+          document.body,
+        )}
+    </div>
+  );
+}
+
+function EstadoFacturaHeaderAction({
+  selectedCount,
+  onSelectEstado,
+}: {
+  selectedCount: number;
+  onSelectEstado: (estado: EstadoReserva) => void;
+}) {
+  const instanceId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<PopoverPosition>({
+    top: 0,
+    left: 0,
+    openUpward: false,
+  });
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+
+    const rect = trigger.getBoundingClientRect();
+    const popoverWidth = 172;
+    const estimatedHeight = 96;
+    const gap = 6;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUpward =
+      spaceBelow < estimatedHeight + gap && rect.top > estimatedHeight;
+
+    const top = openUpward ? rect.top - gap : rect.bottom + gap;
+    const maxLeft = Math.max(8, window.innerWidth - popoverWidth - 16);
+    const left = Math.min(Math.max(8, rect.left), maxLeft);
+
+    setPosition({ top, left, openUpward });
+  }, []);
+
+  const openNow = useCallback(() => {
+    notifyHoverOpen(instanceId);
+    updatePosition();
+    setOpen(true);
+  }, [instanceId, updatePosition]);
+
+  const closeImmediate = useCallback(() => {
+    setOpen(false);
+  }, []);
+
+  useHoverCloseOnOtherOpen(instanceId, closeImmediate);
+
+  useEffect(() => {
+    if (!open) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) ||
+        popoverRef.current?.contains(target)
+      ) {
+        return;
+      }
+      closeImmediate();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeImmediate();
+        triggerRef.current?.focus();
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      updatePosition();
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [open, closeImmediate, updatePosition]);
+
+  return (
+    <div
+      className="relative inline-flex shrink-0"
+      onMouseDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        ref={triggerRef}
+        type="button"
+        title="Cambiar estado de las seleccionadas"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={`Cambiar estado para ${selectedCount} ${selectedCount === 1 ? "factura seleccionada" : "facturas seleccionadas"}`}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (open) {
+            closeImmediate();
+          } else {
+            openNow();
+          }
+        }}
+        className={`inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#eef2ff] px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-[#465fff] whitespace-nowrap transition-colors hover:bg-[#e0e7ff] focus:outline-none ${
+          open ? "ring-2 ring-[#465fff]/25" : ""
+        }`}
+      >
+        <span>{selectedCount}</span>
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {open &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            ref={popoverRef}
+            data-table-portal="true"
+            role="menu"
+            aria-label={`Cambiar estado para ${selectedCount} facturas`}
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              top: position.top,
+              left: position.left,
+              transform: position.openUpward ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 w-[172px] rounded-xl border border-[#e4e7ec] bg-white p-1.5 shadow-theme-lg"
+          >
+            <div className="mb-1 border-b border-[#f2f4f7] px-2.5 py-1 text-[11px] font-medium normal-case tracking-normal text-[#667085]">
+              Cambiar {selectedCount}{" "}
+              {selectedCount === 1 ? "factura" : "facturas"}
+            </div>
+            <div className="space-y-0.5">
+              {ESTADO_OPTIONS.map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeImmediate();
+                    onSelectEstado(option);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-normal normal-case tracking-normal text-[#344054] transition-colors hover:bg-[#f9fafb]"
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      option === "Cobrado" ? "bg-emerald-500" : "bg-[#98a2b3]"
+                    }`}
+                  />
+                  <span>{option}</span>
+                </button>
+              ))}
+            </div>
           </div>,
           document.body,
         )}
@@ -390,6 +561,41 @@ export default function FacturacionPage() {
   const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const tableContainerRef = useRef<HTMLDivElement>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    if (selectedIds.size === 0 || modalOpen) return;
+
+    const handleMouseDown = (event: MouseEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tableContainerRef.current?.contains(target)) return;
+      const targetElement =
+        target instanceof Element ? target : target.parentElement;
+      if (targetElement?.closest('[data-table-portal="true"]')) return;
+      setSelectedIds(new Set());
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        document.querySelector(
+          '[data-table-portal="true"], [role="dialog"][aria-modal="true"]',
+        )
+      ) {
+        return;
+      }
+      setSelectedIds(new Set());
+    };
+
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [selectedIds.size, modalOpen]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -497,6 +703,23 @@ export default function FacturacionPage() {
     );
   };
 
+  const handleBulkEstadoChange = (next: EstadoReserva) => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+
+    ids.forEach((id) => {
+      const row = reservasMes.find((r) => r.id === id);
+      if (row && row.estado !== next) {
+        cambiarEstadoReserva(id, next);
+      }
+    });
+
+    setSelectedIds(new Set());
+    showToast(
+      `${ids.length} ${ids.length === 1 ? "factura actualizada" : "facturas actualizadas"} a ${next}.`,
+    );
+  };
+
   const toolbarActions: ToolbarActionItem[] = [
     {
       label: "Carga Administradora (Neuquen)",
@@ -580,6 +803,15 @@ export default function FacturacionPage() {
     {
       key: "estado",
       header: "Estado",
+      headerClassName: "w-[175px] min-w-[175px] max-w-[175px]",
+      className: "w-[175px] min-w-[175px] max-w-[175px]",
+      headerAddon:
+        selectedIds.size > 0 ? (
+          <EstadoFacturaHeaderAction
+            selectedCount={selectedIds.size}
+            onSelectEstado={handleBulkEstadoChange}
+          />
+        ) : undefined,
       sortValue: (row) => row.estado,
       render: (row) => (
         <div>
@@ -657,18 +889,22 @@ export default function FacturacionPage() {
           toolbarActions={toolbarActions}
         />
 
-        <DataTable
-          columns={columns}
-          data={paginatedReservas}
-          rowKey={(row) => row.id}
-          storageKey="facturacion_reservas"
-          selectable={true}
-          page={safePage}
-          pageSize={PAGE_SIZE}
-          totalItems={filteredReservas.length}
-          onPageChange={setPage}
-          emptyText="No se encontraron facturas para el periodo y filtros seleccionados."
-        />
+        <div ref={tableContainerRef}>
+          <DataTable
+            columns={columns}
+            data={paginatedReservas}
+            rowKey={(row) => row.id}
+            storageKey="facturacion_reservas"
+            selectable={true}
+            selectedKeys={selectedIds}
+            onSelectionChange={setSelectedIds}
+            page={safePage}
+            pageSize={PAGE_SIZE}
+            totalItems={filteredReservas.length}
+            onPageChange={setPage}
+            emptyText="No se encontraron facturas para el periodo y filtros seleccionados."
+          />
+        </div>
       </div>
 
       {modalOpen && (

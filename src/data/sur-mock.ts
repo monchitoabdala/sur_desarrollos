@@ -255,6 +255,8 @@ export interface GastoExtraordinario {
 
 export type EstadoPagoInversor = "Pagado" | "Pendiente";
 
+export type PreferenciaNotificacion = "mail" | "whatsapp" | "ambos";
+
 export interface InversorPool {
   id: string;
   desarrolloId?: DesarrolloId;
@@ -265,6 +267,7 @@ export interface InversorPool {
   cbu: string;
   banco: string;
   cuit: string;
+  preferenciaNotificacion?: PreferenciaNotificacion;
 }
 
 export interface PagoInversorMes {
