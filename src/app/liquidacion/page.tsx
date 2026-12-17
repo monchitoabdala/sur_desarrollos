@@ -1261,8 +1261,11 @@ function UnidadHoverCell({
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const unidadTriggerRef = useRef<HTMLButtonElement>(null);
+  const unidadMenuRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [isAddingUnidad, setIsAddingUnidad] = useState(false);
+  const [unidadMenuOpen, setUnidadMenuOpen] = useState(false);
   const [confirmRemoveKey, setConfirmRemoveKey] = useState<string | null>(null);
   const [removingKey, setRemovingKey] = useState<string | null>(null);
   const [selectedUnidad, setSelectedUnidad] = useState<string>("");
@@ -1271,6 +1274,14 @@ function UnidadHoverCell({
     top: 0,
     left: 0,
     openUpward: false,
+  });
+  const [unidadMenuPos, setUnidadMenuPos] = useState<
+    FloatingPosition & { width: number }
+  >({
+    top: 0,
+    left: 0,
+    openUpward: false,
+    width: 180,
   });
 
   const unitRows = useMemo(() => {
@@ -1284,6 +1295,7 @@ function UnidadHoverCell({
     }> = [];
 
     for (const entry of investorEntries) {
+      if (!entry.unidad.trim()) continue;
       const codes = extractUnidadCodes(entry.unidad, knownUnitCodes);
       if (codes.length > 0) {
         for (const codigo of codes) {
@@ -1339,6 +1351,7 @@ function UnidadHoverCell({
   const close = useCallback(() => {
     setOpen(false);
     setIsAddingUnidad(false);
+    setUnidadMenuOpen(false);
     setConfirmRemoveKey(null);
     setRemovingKey(null);
   }, []);
@@ -1388,18 +1401,73 @@ function UnidadHoverCell({
     });
   }, [unitRows.length]);
 
+  const updateUnidadMenuPosition = useCallback(() => {
+    const trigger = unidadTriggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+
+    const zoom = getCssZoom();
+    const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const triggerWidth = rect.width / zoom;
+    const viewportWidth = window.innerWidth / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = 8 / zoom;
+
+    const menuWidth = Math.max(triggerWidth, 168);
+    const menuHeight = Math.min(unidadMenuRef.current?.offsetHeight ?? 208, 208);
+
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const spaceAbove = triggerTop - margin;
+    const openUpward = spaceBelow < menuHeight + 4 && spaceAbove > spaceBelow;
+
+    const rawTop = openUpward ? triggerTop - 4 : triggerBottom + 4;
+    const top = openUpward
+      ? Math.min(viewportHeight - margin, Math.max(margin + menuHeight, rawTop))
+      : Math.max(margin, Math.min(viewportHeight - margin - menuHeight, rawTop));
+
+    const maxLeft = Math.max(margin, viewportWidth - menuWidth - margin);
+    const left = Math.min(Math.max(margin, triggerLeft), maxLeft);
+
+    setUnidadMenuPos((prev) => {
+      if (
+        prev.top === top &&
+        prev.left === left &&
+        prev.openUpward === openUpward &&
+        prev.width === menuWidth
+      ) {
+        return prev;
+      }
+      return { top, left, openUpward, width: menuWidth };
+    });
+  }, []);
+
   useLayoutEffect(() => {
     if (!open) return;
     updatePosition();
   }, [open, isAddingUnidad, confirmRemoveKey, unitRows.length, updatePosition]);
+
+  useLayoutEffect(() => {
+    if (!unidadMenuOpen) return;
+    updateUnidadMenuPosition();
+  }, [unidadMenuOpen, selectableDeptos.length, updateUnidadMenuPosition]);
 
   useEffect(() => {
     if (!open) return;
     const handlePointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (
+        unidadMenuOpen &&
+        !unidadTriggerRef.current?.contains(target) &&
+        !unidadMenuRef.current?.contains(target)
+      ) {
+        setUnidadMenuOpen(false);
+      }
+      if (
         triggerRef.current?.contains(target) ||
-        tooltipRef.current?.contains(target)
+        tooltipRef.current?.contains(target) ||
+        unidadMenuRef.current?.contains(target)
       ) {
         return;
       }
@@ -1407,6 +1475,11 @@ function UnidadHoverCell({
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        if (unidadMenuOpen) {
+          setUnidadMenuOpen(false);
+          unidadTriggerRef.current?.focus();
+          return;
+        }
         if (confirmRemoveKey !== null) {
           setConfirmRemoveKey(null);
           return;
@@ -1419,7 +1492,12 @@ function UnidadHoverCell({
         triggerRef.current?.focus();
       }
     };
-    const handleReposition = () => updatePosition();
+    const handleReposition = () => {
+      updatePosition();
+      if (unidadMenuOpen) {
+        updateUnidadMenuPosition();
+      }
+    };
 
     document.addEventListener("mousedown", handlePointerDown);
     document.addEventListener("keydown", handleKeyDown);
@@ -1431,7 +1509,15 @@ function UnidadHoverCell({
       window.removeEventListener("scroll", handleReposition, true);
       window.removeEventListener("resize", handleReposition);
     };
-  }, [open, isAddingUnidad, confirmRemoveKey, close, updatePosition]);
+  }, [
+    open,
+    isAddingUnidad,
+    unidadMenuOpen,
+    confirmRemoveKey,
+    close,
+    updatePosition,
+    updateUnidadMenuPosition,
+  ]);
 
   const handleToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -1452,6 +1538,7 @@ function UnidadHoverCell({
       firstDepto ? String(Math.min(50, firstDepto.disponible)) : "",
     );
     setConfirmRemoveKey(null);
+    setUnidadMenuOpen(false);
     setIsAddingUnidad(true);
   };
 
@@ -1488,7 +1575,7 @@ function UnidadHoverCell({
   const poolImpactStr = computeUnitShareInPool(
     clampedFraccion,
     true,
-    totalUnitsCount,
+    totalUnitsCount + clampedFraccion / 100,
   ).toFixed(2);
 
   const handleConfirmAdd = (e: React.FormEvent) => {
@@ -1501,6 +1588,7 @@ function UnidadHoverCell({
       unidadCode: selectedUnidad,
       fraccionPct: parsedFraccion,
     });
+    setUnidadMenuOpen(false);
     setIsAddingUnidad(false);
   };
 
@@ -1626,6 +1714,7 @@ function UnidadHoverCell({
                       title="Quitar unidad"
                       onClick={(e) => {
                         e.stopPropagation();
+                        setUnidadMenuOpen(false);
                         setIsAddingUnidad(false);
                         setConfirmRemoveKey(rowKey);
                       }}
@@ -1663,29 +1752,114 @@ function UnidadHoverCell({
               ) : (
                 <form onSubmit={handleConfirmAdd} className="space-y-2">
                   <div className="flex items-center gap-1.5">
-                    <select
-                      aria-label="Unidad a agregar"
-                      value={selectedUnidad}
-                      onChange={(e) => {
-                        const nextCodigo = e.target.value;
-                        setSelectedUnidad(nextCodigo);
-                        const nextOption = selectableDeptos.find(
-                          (d) => d.codigo === nextCodigo,
-                        );
-                        if (nextOption) {
-                          setFraccionInput(
-                            String(Math.min(50, nextOption.disponible)),
-                          );
-                        }
-                      }}
-                      className="h-7 min-w-0 flex-1 rounded-md border border-[#d0d5dd] bg-white px-2 text-xs text-[#101828] outline-none focus:border-[#465fff]"
-                    >
-                      {selectableDeptos.map((depto) => (
-                        <option key={depto.codigo} value={depto.codigo}>
-                          {depto.codigo} · {depto.disponible}% disp.
-                        </option>
-                      ))}
-                    </select>
+                    <div className="relative min-w-0 flex-1">
+                      <button
+                        ref={unidadTriggerRef}
+                        type="button"
+                        aria-label="Unidad a agregar"
+                        aria-haspopup="listbox"
+                        aria-expanded={unidadMenuOpen}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (unidadMenuOpen) {
+                            setUnidadMenuOpen(false);
+                            return;
+                          }
+                          updateUnidadMenuPosition();
+                          setUnidadMenuOpen(true);
+                        }}
+                        className="w-full flex items-center justify-between gap-2 rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1.5 text-left text-[12px] font-medium text-[#101828] hover:border-[#cfd5e2] focus:outline-none cursor-pointer"
+                      >
+                        {selectedDeptoOption ? (
+                          <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                            <span className="truncate font-semibold text-[#101828]">
+                              {selectedDeptoOption.codigo}
+                            </span>
+                            <span
+                              className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                                selectedDeptoOption.disponible === 100
+                                  ? "bg-[#ecfdf3] text-[#027a48]"
+                                  : "bg-[#fffaeb] text-[#b54708]"
+                              }`}
+                            >
+                              {selectedDeptoOption.disponible}% disp.
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="truncate text-[#667085]">
+                            Seleccionar
+                          </span>
+                        )}
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 shrink-0 text-[#667085] transition-transform ${
+                            unidadMenuOpen ? "rotate-180" : ""
+                          }`}
+                        />
+                      </button>
+
+                      {isAddingUnidad &&
+                        unidadMenuOpen &&
+                        typeof document !== "undefined" &&
+                        createPortal(
+                          <div
+                            ref={unidadMenuRef}
+                            role="listbox"
+                            aria-label="Unidades disponibles"
+                            data-table-portal="true"
+                            onMouseDown={(e) => e.stopPropagation()}
+                            onClick={(e) => e.stopPropagation()}
+                            style={{
+                              position: "fixed",
+                              top: unidadMenuPos.top,
+                              left: unidadMenuPos.left,
+                              width: unidadMenuPos.width,
+                              transform: unidadMenuPos.openUpward
+                                ? "translateY(-100%)"
+                                : undefined,
+                            }}
+                            className="z-[9999] max-h-52 overflow-y-auto rounded-lg border border-[#e4e7ec] bg-white p-1 shadow-lg"
+                          >
+                            {selectableDeptos.map((depto) => {
+                              const selected = depto.codigo === selectedUnidad;
+                              return (
+                                <button
+                                  key={depto.codigo}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={selected}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedUnidad(depto.codigo);
+                                    setFraccionInput(
+                                      String(Math.min(50, depto.disponible)),
+                                    );
+                                    setUnidadMenuOpen(false);
+                                  }}
+                                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-[12px] transition-colors ${
+                                    selected
+                                      ? "bg-[#eef2ff]"
+                                      : "hover:bg-[#f9fafb]"
+                                  }`}
+                                >
+                                  <span className="truncate font-semibold text-[#101828]">
+                                    {depto.codigo}
+                                  </span>
+                                  <span
+                                    className={`inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11px] font-medium ${
+                                      depto.disponible === 100
+                                        ? "bg-[#ecfdf3] text-[#027a48]"
+                                        : "bg-[#fffaeb] text-[#b54708]"
+                                    }`}
+                                  >
+                                    {depto.disponible}% disp.
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>,
+                          document.body,
+                        )}
+                    </div>
                     <div className="flex h-7 w-20 shrink-0 items-center rounded-md border border-[#d0d5dd] bg-white px-2 focus-within:border-[#465fff]">
                       <input
                         type="number"
@@ -1732,6 +1906,7 @@ function UnidadHoverCell({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
+                          setUnidadMenuOpen(false);
                           setIsAddingUnidad(false);
                         }}
                         className="cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium text-[#667085] hover:bg-[#f2f4f7] hover:text-[#344054]"
@@ -2880,15 +3055,29 @@ export default function LiquidacionPage() {
               const poolPct = computeUnitShareInPool(
                 fraccionPct,
                 true,
-                totalSubscribedUnits,
+                totalSubscribedUnits + fraccionPct / 100,
               );
+              const nextUnidadText = `${fraccionPct}% ${unidadCode}`;
+              const emptyLeadEntry = row.entries.find(
+                (entry) => !entry.unidad.trim(),
+              );
+              if (emptyLeadEntry) {
+                await actualizarInversor(emptyLeadEntry.id, {
+                  unidad: nextUnidadText,
+                  porcentaje: poolPct,
+                });
+                showToast(
+                  `Unidad ${unidadCode} (${fraccionPct}%) asignada a ${row.nombre}.`,
+                );
+                return;
+              }
               const res = await agregarInversor({
                 nombre: row.nombre,
                 email: row.email,
                 cuit: row.cuit,
                 banco: row.banco,
                 cbu: row.cbu,
-                unidad: `${fraccionPct}% ${unidadCode}`,
+                unidad: nextUnidadText,
                 porcentaje: poolPct,
               });
               if (!res.ok) {

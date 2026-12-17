@@ -111,16 +111,16 @@ function EgresoPctRows({
             key={item.key}
             className="group bg-white transition-colors hover:bg-[#f9fafb]"
           >
-            <td className="py-2 pr-4 pl-7">
-              <p className="text-xs font-normal text-[#667085]">
+            <td className="py-2 pr-1.5 pl-7">
+              <p className="break-words whitespace-normal text-xs font-normal text-[#667085]">
                 {item.label}
               </p>
             </td>
-            <td className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]">
+            <td className="px-1.5 py-2 text-right text-[11px] tabular-nums whitespace-nowrap text-[#667085]">
               {isEditingPct ? (
                 <span
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5"
+                  className="inline-flex items-baseline justify-end"
                 >
                   <input
                     type="text"
@@ -155,7 +155,7 @@ function EgresoPctRows({
                 </button>
               )}
             </td>
-            <td className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
+            <td className="relative py-2 pl-1.5 pr-4 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
               {!canEditAmount ? (
                 <span
                   title={`Primero cargá un monto en ${baseLabel} o editá el %`}
@@ -166,7 +166,7 @@ function EgresoPctRows({
               ) : isEditingAmt ? (
                 <span
                   onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5 text-[#344054]"
+                  className="inline-flex items-baseline justify-end text-[#344054]"
                 >
                   <span>- $</span>
                   <input
@@ -211,7 +211,7 @@ function EgresoPctRows({
                       }}
                       title="Resetear a 0"
                       aria-label="Resetear valor a 0"
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -314,7 +314,7 @@ function GastoExtraInlineRow({
       }}
       className="bg-white transition-colors"
     >
-      <td className="py-2 pr-4 pl-7">
+      <td className="py-2 pr-1.5 pl-7">
         <span className="flex w-full items-baseline">
           <input
             ref={conceptoRef}
@@ -328,7 +328,7 @@ function GastoExtraInlineRow({
           />
         </span>
       </td>
-      <td className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]">
+      <td className="px-1.5 py-2 text-right text-[11px] tabular-nums whitespace-nowrap text-[#667085]">
         <span className="inline-flex items-baseline justify-end">
           <input
             ref={pctRef}
@@ -344,7 +344,7 @@ function GastoExtraInlineRow({
           <span>%</span>
         </span>
       </td>
-      <td className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
+      <td className="relative py-2 pl-1.5 pr-4 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
         <span className="inline-flex items-baseline justify-end text-[#344054]">
           <span>- $</span>
           <input
@@ -1235,18 +1235,18 @@ export function IngresosDonutChart({
           </div>
         </div>
 
-        <div className="flex-1 overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        <div className="min-w-0 flex-1 overflow-x-auto">
+          <table className="w-full table-fixed text-left text-sm">
             <colgroup>
-              <col />
-              <col className="w-20" />
-              <col className="w-36" />
+              <col className="w-auto" />
+              <col className="w-[58px]" />
+              <col className="w-[116px] sm:w-[124px]" />
             </colgroup>
           <thead className="border-b border-[#eaecf0] bg-transparent text-xs font-medium text-[#667085]">
             <tr>
-              <th className="px-4 py-2.5 text-left">Concepto</th>
-              <th className="px-4 py-2.5 text-right whitespace-nowrap">%</th>
-              <th className="py-2.5 pl-4 pr-8 text-right whitespace-nowrap">
+              <th className="pl-4 pr-1.5 py-2.5 text-left">Concepto</th>
+              <th className="px-1.5 py-2.5 text-right whitespace-nowrap">%</th>
+              <th className="py-2.5 pl-1.5 pr-4 text-right whitespace-nowrap">
                 Importe
               </th>
             </tr>
@@ -1254,13 +1254,15 @@ export function IngresosDonutChart({
 
           <tbody className="divide-y divide-[#eaecf0]">
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
-              <td className="px-4 py-2.5">
-                <p className="font-medium text-[#475467]">Ingreso facturado</p>
+              <td className="pl-4 pr-1.5 py-2.5">
+                <p className="break-words whitespace-normal font-medium text-[#475467]">
+                  Ingreso facturado
+                </p>
               </td>
-              <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#98a2b3]">
+              <td className="px-1.5 py-2.5 text-right text-xs tabular-nums whitespace-nowrap text-[#98a2b3]">
                 —
               </td>
-              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
+              <td className="relative py-2.5 pl-1.5 pr-4 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
                 {editingField === "facturado" ? (
                   <span className="inline-flex items-baseline justify-end">
                     <span>+ $</span>
@@ -1297,7 +1299,7 @@ export function IngresosDonutChart({
                         }}
                         title="Resetear a 0"
                         aria-label="Resetear ingreso facturado a 0"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1308,13 +1310,15 @@ export function IngresosDonutChart({
             </tr>
 
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
-              <td className="px-4 py-2.5">
-                <p className="font-medium text-[#101828]">Ingreso percibido</p>
+              <td className="pl-4 pr-1.5 py-2.5">
+                <p className="break-words whitespace-normal font-medium text-[#101828]">
+                  Ingreso percibido
+                </p>
               </td>
-              <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#667085]">
+              <td className="px-1.5 py-2.5 text-right text-xs tabular-nums whitespace-nowrap text-[#667085]">
                 100.0%
               </td>
-              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
+              <td className="relative py-2.5 pl-1.5 pr-4 text-right font-medium tabular-nums whitespace-nowrap text-[#465fff]">
                 {editingField === "cobrado" ? (
                   <span className="inline-flex items-baseline justify-end">
                     <span>+ $</span>
@@ -1351,7 +1355,7 @@ export function IngresosDonutChart({
                         }}
                         title="Resetear a 0"
                         aria-label="Resetear ingreso percibido a 0"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1362,15 +1366,15 @@ export function IngresosDonutChart({
             </tr>
 
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
-              <td className="px-4 py-2.5">
-                <p className="font-medium text-[#101828]">
+              <td className="pl-4 pr-1.5 py-2.5">
+                <p className="break-words whitespace-normal font-medium text-[#101828]">
                   Gastos y deducciones
                 </p>
               </td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums text-[#667085]">
+              <td className="px-1.5 py-2.5 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
                 {deduccionesSubtotalPct.toFixed(1)}%
               </td>
-              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
+              <td className="relative py-2.5 pl-1.5 pr-4 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
                 {editingField === "totalDeducciones" ? (
                   <span className="inline-flex items-baseline justify-end">
                     <span>- $</span>
@@ -1413,7 +1417,7 @@ export function IngresosDonutChart({
                         }}
                         title="Resetear a 0"
                         aria-label="Resetear valor a 0"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1438,19 +1442,19 @@ export function IngresosDonutChart({
             />
 
             <tr className="group bg-white transition-colors hover:bg-[#f9fafb]">
-              <td className="px-4 py-2.5">
-                <p className="font-medium text-[#101828]">
+              <td className="pl-4 pr-1.5 py-2.5">
+                <p className="break-words whitespace-normal font-medium text-[#101828]">
                   Gastos extraordinarios
                 </p>
               </td>
-              <td className="px-4 py-2.5 text-right text-xs font-medium tabular-nums text-[#667085]">
+              <td className="px-1.5 py-2.5 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]">
                 {extraordinariosPercent.toFixed(1)}%
               </td>
-              <td className="relative py-2.5 pl-4 pr-8 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
+              <td className="relative py-2.5 pl-1.5 pr-4 text-right font-medium tabular-nums whitespace-nowrap text-[#475467]">
                 {editingField === "gastos" ? (
                   <span
                     onClick={(e) => e.stopPropagation()}
-                    className="inline-flex items-baseline justify-end rounded-md border border-[#e4e7ec] bg-white px-1.5 py-0.5"
+                    className="inline-flex items-baseline justify-end"
                   >
                     <span>- $</span>
                     <input
@@ -1493,7 +1497,7 @@ export function IngresosDonutChart({
                         }}
                         title="Resetear a 0"
                         aria-label="Resetear valor a 0"
-                        className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#344054] focus:opacity-100 group-hover:opacity-100"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -1564,10 +1568,10 @@ export function IngresosDonutChart({
                   onClick={() => startEditingExtraInline(item, "concepto")}
                   className="group cursor-pointer bg-white transition-colors hover:bg-[#f9fafb]"
                 >
-                  <td className="py-2 pr-4 pl-7">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <td className="py-2 pr-1.5 pl-7">
+                    <div className="flex min-w-0 items-center gap-1.5">
                       <p
-                        className="truncate text-xs font-normal text-[#667085]"
+                        className="min-w-0 break-words whitespace-normal text-xs font-normal leading-4 text-[#667085]"
                         title={
                           item.categoria
                             ? `${item.concepto} · ${item.categoria}`
@@ -1595,7 +1599,7 @@ export function IngresosDonutChart({
                       e.stopPropagation();
                       startEditingExtraInline(item, "pct");
                     }}
-                    className="px-4 py-2 text-right text-[11px] tabular-nums text-[#667085]"
+                    className="px-1.5 py-2 text-right text-[11px] tabular-nums whitespace-nowrap text-[#667085]"
                   >
                     <span>{itemPercent.toFixed(1)}%</span>
                   </td>
@@ -1604,7 +1608,7 @@ export function IngresosDonutChart({
                       e.stopPropagation();
                       startEditingExtraInline(item, "monto");
                     }}
-                    className="relative py-2 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]"
+                    className="relative py-2 pl-1.5 pr-4 text-right text-xs font-medium tabular-nums whitespace-nowrap text-[#667085]"
                   >
                     - ${item.monto.toLocaleString("es-AR")}
                     <button
@@ -1616,7 +1620,7 @@ export function IngresosDonutChart({
                       }}
                       title="Eliminar gasto"
                       aria-label={`Eliminar ${item.concepto}`}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#b42318] focus:opacity-100 group-hover:opacity-100"
+                      className="absolute right-0.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[#98a2b3] opacity-0 transition-opacity hover:text-[#b42318] focus:opacity-100 group-hover:opacity-100"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -1655,7 +1659,7 @@ export function IngresosDonutChart({
             )}
 
             <tr className="bg-white">
-              <td colSpan={3} className="py-2 pr-8 pl-7">
+              <td colSpan={3} className="py-2 pr-4 pl-7">
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -1691,29 +1695,29 @@ export function IngresosDonutChart({
           </table>
         </div>
 
-        <div className="mt-auto overflow-x-auto border-t border-[#e4e7ec] bg-transparent">
-          <table className="w-full text-left text-sm">
+        <div className="mt-auto min-w-0 overflow-x-auto border-t border-[#e4e7ec] bg-transparent">
+          <table className="w-full table-fixed text-left text-sm">
             <colgroup>
-              <col />
-              <col className="w-20" />
-              <col className="w-36" />
+              <col className="w-auto" />
+              <col className="w-[58px]" />
+              <col className="w-[116px] sm:w-[124px]" />
             </colgroup>
             <tbody>
               <tr>
-                <td className="px-4 py-3.5">
-                  <p className="font-semibold text-[#101828]">
+                <td className="pl-4 pr-1.5 py-3.5">
+                  <p className="break-words whitespace-normal font-semibold text-[#101828]">
                     Neto distribuible
                   </p>
                 </td>
                 <td
-                  className={`px-4 py-3.5 text-right text-xs font-medium tabular-nums whitespace-nowrap ${
+                  className={`px-1.5 py-3.5 text-right text-xs font-medium tabular-nums whitespace-nowrap ${
                     isNetoPositivo ? "text-emerald-600" : "text-rose-600"
                   }`}
                 >
                   {netoPctExact.toFixed(1)}%
                 </td>
                 <td
-                  className={`py-3.5 pl-4 pr-8 text-right text-base font-semibold tabular-nums whitespace-nowrap ${
+                  className={`py-3.5 pl-1.5 pr-4 text-right text-base font-semibold tabular-nums whitespace-nowrap ${
                     isNetoPositivo ? "text-emerald-600" : "text-rose-600"
                   }`}
                 >
@@ -1722,16 +1726,16 @@ export function IngresosDonutChart({
                 </td>
               </tr>
               <tr className="border-t border-dashed border-[#e4e7ec]">
-                <td className="px-4 py-2.5">
-                  <p className="text-xs font-normal text-[#667085]">
+                <td className="pl-4 pr-1.5 py-2.5">
+                  <p className="break-words whitespace-normal text-xs font-normal text-[#667085]">
                     Pendiente a cobrar
                   </p>
                 </td>
-                <td className="px-4 py-2.5 text-right text-xs tabular-nums text-[#667085]">
+                <td className="px-1.5 py-2.5 text-right text-xs tabular-nums whitespace-nowrap text-[#667085]">
                   —
                 </td>
                 <td
-                  className={`py-2.5 pl-4 pr-8 text-right text-xs font-medium tabular-nums whitespace-nowrap ${
+                  className={`py-2.5 pl-1.5 pr-4 text-right text-xs font-medium tabular-nums whitespace-nowrap ${
                     pendienteACobrar > 0 ? "text-[#b54708]" : "text-[#667085]"
                   }`}
                 >
