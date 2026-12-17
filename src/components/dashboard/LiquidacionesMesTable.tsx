@@ -4014,17 +4014,20 @@ export function LiquidacionesMesTable({
                           items={[
                             g.estadoPago === "Pendiente"
                               ? {
+                                  section: "Pago",
                                   label: "Registrar pago",
                                   icon: <CheckCircle2 className="h-4 w-4" />,
                                   variant: "primary",
                                   onClick: () => handleRegistrarPago(g),
                                 }
                               : {
+                                  section: "Pago",
                                   label: "Marcar como Pendiente",
                                   icon: <Clock className="h-4 w-4" />,
                                   onClick: () => handleMarcarPendiente(g),
                                 },
                             {
+                              section: "Notificación",
                               label: "Enviar mail de liquidación",
                               icon: <Mail className="h-4 w-4" />,
                               onClick: () =>
@@ -4035,6 +4038,7 @@ export function LiquidacionesMesTable({
                                 }),
                             },
                             {
+                              section: "Notificación",
                               label: "Enviar mail de pago realizado",
                               icon: <Send className="h-4 w-4" />,
                               disabled: g.estadoPago !== "Pagado",
@@ -4046,6 +4050,7 @@ export function LiquidacionesMesTable({
                                 }),
                             },
                             {
+                              section: "Documentación",
                               label: "Generar comprobante PDF",
                               icon: <FileText className="h-4 w-4" />,
                               onClick: () =>
@@ -4053,6 +4058,7 @@ export function LiquidacionesMesTable({
                             },
                             adjunto
                               ? {
+                                  section: "Documentación",
                                   label: "Ver comprobante",
                                   icon: <FileSpreadsheet className="h-4 w-4" />,
                                   onClick: () =>
@@ -4063,12 +4069,14 @@ export function LiquidacionesMesTable({
                                     }),
                                 }
                               : {
+                                  section: "Documentación",
                                   label: "Adjuntar comprobante",
                                   icon: <FileUp className="h-4 w-4" />,
                                   onClick: () =>
                                     handleOpenComprobantePicker(comprobanteKey),
                                 },
                             {
+                              section: "Inversor",
                               label: "Ver ficha",
                               icon: <User className="h-4 w-4" />,
                               href: `/inversores/${g.id}`,

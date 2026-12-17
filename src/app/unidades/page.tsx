@@ -728,9 +728,23 @@ function InversoresCell({
   const instanceId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
+  const investorTriggerRef = useRef<HTMLButtonElement>(null);
+  const investorMenuRef = useRef<HTMLDivElement>(null);
 
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [investorDropdownOpen, setInvestorDropdownOpen] = useState(false);
+  const [investorDropdownPos, setInvestorDropdownPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUpward: boolean;
+  }>({
+    top: 0,
+    left: 0,
+    width: 240,
+    openUpward: false,
+  });
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
   const [selectedInvestorKey, setSelectedInvestorKey] = useState<string>(
@@ -798,6 +812,43 @@ function InversoresCell({
     updatePosition();
   }, [open, adding, confirmRemoveId, inversores.length, updatePosition]);
 
+  const updateInvestorDropdownPos = useCallback(() => {
+    const trigger = investorTriggerRef.current;
+    if (!trigger || typeof window === "undefined") return;
+
+    const zoom = getCssZoom();
+    const rect = trigger.getBoundingClientRect();
+    const triggerTop = rect.top / zoom;
+    const triggerBottom = rect.bottom / zoom;
+    const triggerLeft = rect.left / zoom;
+    const triggerWidth = rect.width / zoom;
+    const viewportHeight = window.innerHeight / zoom;
+    const margin = VIEWPORT_MARGIN / zoom;
+    const dropdownGap = 4;
+    const maxListHeight = 208;
+
+    const spaceBelow = viewportHeight - triggerBottom - margin;
+    const spaceAbove = triggerTop - margin;
+    const openUpward =
+      spaceBelow < maxListHeight + dropdownGap && spaceAbove > spaceBelow;
+
+    const top = openUpward
+      ? triggerTop - dropdownGap
+      : triggerBottom + dropdownGap;
+
+    setInvestorDropdownPos({
+      top,
+      left: triggerLeft,
+      width: triggerWidth,
+      openUpward,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!investorDropdownOpen || typeof window === "undefined") return;
+    updateInvestorDropdownPos();
+  }, [investorDropdownOpen, updateInvestorDropdownPos]);
+
   const openNow = useCallback(() => {
     notifyHoverOpen(instanceId);
     updatePosition();
@@ -807,6 +858,7 @@ function InversoresCell({
   const closeImmediate = useCallback(() => {
     setOpen(false);
     setAdding(false);
+    setInvestorDropdownOpen(false);
     setConfirmRemoveId(null);
     setRemovingId(null);
     setInlineError(null);
@@ -820,8 +872,16 @@ function InversoresCell({
     const handleMouseDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (
+        investorDropdownOpen &&
+        !investorTriggerRef.current?.contains(target) &&
+        !investorMenuRef.current?.contains(target)
+      ) {
+        setInvestorDropdownOpen(false);
+      }
+      if (
         triggerRef.current?.contains(target) ||
-        tooltipRef.current?.contains(target)
+        tooltipRef.current?.contains(target) ||
+        investorMenuRef.current?.contains(target)
       ) {
         return;
       }
@@ -830,12 +890,18 @@ function InversoresCell({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (investorDropdownOpen) {
+          setInvestorDropdownOpen(false);
+          investorTriggerRef.current?.focus();
+          return;
+        }
         if (confirmRemoveId !== null) {
           setConfirmRemoveId(null);
           return;
         }
         if (adding) {
           setAdding(false);
+          setInvestorDropdownOpen(false);
           setInlineError(null);
           return;
         }
@@ -846,6 +912,9 @@ function InversoresCell({
 
     const handleScrollOrResize = () => {
       updatePosition();
+      if (investorDropdownOpen) {
+        updateInvestorDropdownPos();
+      }
     };
 
     document.addEventListener("mousedown", handleMouseDown);
@@ -859,7 +928,15 @@ function InversoresCell({
       window.removeEventListener("scroll", handleScrollOrResize, true);
       window.removeEventListener("resize", handleScrollOrResize);
     };
-  }, [open, adding, confirmRemoveId, closeImmediate, updatePosition]);
+  }, [
+    open,
+    adding,
+    investorDropdownOpen,
+    confirmRemoveId,
+    closeImmediate,
+    updatePosition,
+    updateInvestorDropdownPos,
+  ]);
 
   const disponible = Math.max(
     0,
@@ -869,6 +946,7 @@ function InversoresCell({
   const startAdding = () => {
     const suggested = disponible > 0 ? Math.min(50, disponible) : 0;
     setSelectedInvestorKey(uniqueInvestors[0]?.nombre ?? "__nuevo__");
+    setInvestorDropdownOpen(false);
     setNuevoNombre("");
     setFraccionInput(String(suggested));
     setInlineError(null);
@@ -1134,18 +1212,109 @@ function InversoresCell({
                   <label className="mb-1 block text-[11px] font-medium text-[#344054]">
                     Inversor
                   </label>
-                  <select
-                    value={selectedInvestorKey}
-                    onChange={(e) => setSelectedInvestorKey(e.target.value)}
-                    className="w-full rounded-lg border border-[#e4e7ec] bg-white px-2 py-1.5 text-xs text-[#101828] focus:border-[#465fff] focus:outline-none"
+                  <button
+                    ref={investorTriggerRef}
+                    type="button"
+                    aria-haspopup="listbox"
+                    aria-expanded={investorDropdownOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (investorDropdownOpen) {
+                        setInvestorDropdownOpen(false);
+                      } else {
+                        updateInvestorDropdownPos();
+                        setInvestorDropdownOpen(true);
+                      }
+                    }}
+                    className="w-full flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-[#e4e7ec] bg-white px-2.5 py-1.5 text-left text-[12px] font-medium text-[#101828] hover:border-[#cfd5e2] focus:outline-none"
                   >
-                    {uniqueInvestors.map((inv) => (
-                      <option key={inv.nombre} value={inv.nombre}>
-                        {inv.nombre}
-                      </option>
-                    ))}
-                    <option value="__nuevo__">Nuevo inversor...</option>
-                  </select>
+                    <span className="min-w-0 truncate">
+                      {selectedInvestorKey === "__nuevo__"
+                        ? "Nuevo inversor..."
+                        : (uniqueInvestors.find(
+                            (u) => u.nombre === selectedInvestorKey,
+                          )?.nombre ?? "Nuevo inversor...")}
+                    </span>
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 shrink-0 text-[#667085] transition-transform ${
+                        investorDropdownOpen ? "rotate-180 text-[#465fff]" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {investorDropdownOpen &&
+                    typeof document !== "undefined" &&
+                    createPortal(
+                      <div
+                        ref={investorMenuRef}
+                        data-table-portal="true"
+                        role="listbox"
+                        aria-label={`Seleccionar inversor para ${codigo}`}
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        style={{
+                          position: "fixed",
+                          top: investorDropdownPos.top,
+                          left: investorDropdownPos.left,
+                          width: investorDropdownPos.width,
+                          transform: investorDropdownPos.openUpward
+                            ? "translateY(-100%)"
+                            : undefined,
+                        }}
+                        className="z-[9999] max-h-52 overflow-y-auto rounded-lg border border-[#e4e7ec] bg-white p-1 shadow-lg"
+                      >
+                        {uniqueInvestors.map((inv) => {
+                          const isSelected = selectedInvestorKey === inv.nombre;
+                          return (
+                            <button
+                              key={inv.nombre}
+                              type="button"
+                              role="option"
+                              aria-selected={isSelected}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedInvestorKey(inv.nombre);
+                                setInvestorDropdownOpen(false);
+                              }}
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors ${
+                                isSelected
+                                  ? "bg-[#eef2ff] font-medium text-[#465fff]"
+                                  : "text-[#344054] hover:bg-[#f9fafb]"
+                              }`}
+                            >
+                              <span className="min-w-0 truncate">{inv.nombre}</span>
+                              {isSelected && (
+                                <Check className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                              )}
+                            </button>
+                          );
+                        })}
+                        {uniqueInvestors.length > 0 && (
+                          <div className="my-1 border-t border-[#f2f4f7]" />
+                        )}
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={selectedInvestorKey === "__nuevo__"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedInvestorKey("__nuevo__");
+                            setInvestorDropdownOpen(false);
+                          }}
+                          className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors ${
+                            selectedInvestorKey === "__nuevo__"
+                              ? "bg-[#eef2ff] font-medium text-[#465fff]"
+                              : "text-[#344054] hover:bg-[#f9fafb]"
+                          }`}
+                        >
+                          <span className="min-w-0 truncate">Nuevo inversor...</span>
+                          {selectedInvestorKey === "__nuevo__" && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#465fff]" />
+                          )}
+                        </button>
+                      </div>,
+                      document.body,
+                    )}
                 </div>
 
                 {selectedInvestorKey === "__nuevo__" && (

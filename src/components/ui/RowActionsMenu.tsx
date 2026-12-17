@@ -25,6 +25,8 @@ export interface RowActionItem {
   href?: string;
   variant?: RowActionVariant;
   disabled?: boolean;
+  section?: string;
+  dividerBefore?: boolean;
 }
 
 export interface RowActionsMenuProps {
@@ -266,6 +268,14 @@ export function RowActionsMenu({
             className="z-50 rounded-xl border border-[#e4e7ec] bg-white py-1.5 shadow-theme-lg"
           >
             {items.map((item, idx) => {
+              const prevSection = idx > 0 ? items[idx - 1]?.section : undefined;
+              const showSectionHeader = Boolean(
+                item.section && item.section !== prevSection,
+              );
+              const showDivider =
+                idx > 0 &&
+                (Boolean(item.dividerBefore) || item.section !== prevSection);
+
               const variant: RowActionVariant = item.variant ?? "default";
               const baseClasses = `flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs font-medium transition-colors ${
                 item.disabled
@@ -290,14 +300,14 @@ export function RowActionsMenu({
                 </>
               );
 
+              let actionNode: React.ReactNode;
               if (item.href && !item.disabled) {
                 const isExternal =
                   item.href.startsWith("http://") ||
                   item.href.startsWith("https://");
                 if (isExternal) {
-                  return (
+                  actionNode = (
                     <a
-                      key={`${item.label}-${idx}`}
                       role="menuitem"
                       href={item.href}
                       target="_blank"
@@ -308,36 +318,49 @@ export function RowActionsMenu({
                       {content}
                     </a>
                   );
+                } else {
+                  actionNode = (
+                    <Link
+                      role="menuitem"
+                      href={item.href}
+                      onClick={() => closeImmediate()}
+                      className={baseClasses}
+                    >
+                      {content}
+                    </Link>
+                  );
                 }
-                return (
-                  <Link
-                    key={`${item.label}-${idx}`}
+              } else {
+                actionNode = (
+                  <button
                     role="menuitem"
-                    href={item.href}
-                    onClick={() => closeImmediate()}
+                    type="button"
+                    disabled={item.disabled}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (item.disabled) return;
+                      closeImmediate();
+                      item.onClick?.();
+                    }}
                     className={baseClasses}
                   >
                     {content}
-                  </Link>
+                  </button>
                 );
               }
 
               return (
-                <button
-                  key={`${item.label}-${idx}`}
-                  role="menuitem"
-                  type="button"
-                  disabled={item.disabled}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    if (item.disabled) return;
-                    closeImmediate();
-                    item.onClick?.();
-                  }}
-                  className={baseClasses}
-                >
-                  {content}
-                </button>
+                <React.Fragment key={`${item.label}-${idx}`}>
+                  {showDivider && (
+                    <div className="my-1 border-t border-[#f2f4f7]" />
+                  )}
+                  {showSectionHeader && (
+                    <p className="px-3 pt-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[#98a2b3]">
+                      {item.section}
+                    </p>
+                  )}
+                  {actionNode}
+                </React.Fragment>
               );
             })}
           </div>,
