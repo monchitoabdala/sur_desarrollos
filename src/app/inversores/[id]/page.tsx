@@ -95,12 +95,6 @@ function formatArs(value: number): string {
   return `$${Math.round(value).toLocaleString("es-AR")}`;
 }
 
-function formatPeriodoMeses(labels: readonly string[]): string {
-  if (labels.length === 0) return "los períodos del pool";
-  if (labels.length === 1) return labels[0];
-  return `${labels.slice(0, -1).join(", ")} y ${labels[labels.length - 1]}`;
-}
-
 export default function InversorDetailPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
@@ -404,11 +398,16 @@ export default function InversorDetailPage() {
     [gastosExtra, resumenMes.cobradoNeto, resumenMes.mes],
   );
 
-  const subtituloHistorial = useMemo(
+  const historialVisible = useMemo(
     () =>
-      `Detalle de ${formatPeriodoMeses(MESES_POOL.map((m) => m.label))} bajo Criterio Percibido`,
-    [],
+      historialMensual.filter(
+        (row) => row.pago.estadoPago === "Pagado" || row.totalDistribuible > 0,
+      ),
+    [historialMensual],
   );
+
+  const subtituloHistorial =
+    "Liquidaciones efectivas y períodos con pool distribuible bajo Criterio Percibido";
 
   const handleChangePreferencia = async (
     nuevaPreferencia: PreferenciaNotificacion,
@@ -1208,7 +1207,7 @@ export default function InversorDetailPage() {
             {formatArs(totalAcumuladoCobrado)}
           </p>
           <p className="mt-1 text-xs text-[#667085]">
-            {mesesTransferidosCount} de {historialMensual.length} períodos
+            {mesesTransferidosCount} de {historialVisible.length} períodos
             transferidos
           </p>
         </div>
@@ -1242,10 +1241,10 @@ export default function InversorDetailPage() {
 
         <DataTable
           columns={columns}
-          data={historialMensual}
+          data={historialVisible}
           rowKey={(row) => row.mes}
           storageKey="inversor_liquidaciones"
-          emptyText="No hay liquidaciones registradas para este inversor."
+          emptyText="Todavía no hay liquidaciones registradas para este inversor."
         />
       </div>
 
