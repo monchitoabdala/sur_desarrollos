@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { Bell, Check, X } from "lucide-react";
+import { useSurData } from "@/context/SurDataContext";
 
 interface SurNotification {
   id: string;
@@ -16,52 +17,8 @@ interface SurNotification {
   status: "warning" | "info" | "success" | "neutral";
 }
 
-const SUR_NOTIFICATIONS: SurNotification[] = [
-  {
-    id: "notif-1",
-    initials: "VE",
-    title: "Vista Energy",
-    action: "tiene una factura pendiente de cobro en",
-    target: "Pool Los Sauces I",
-    category: "Cobranzas",
-    time: "Hace 15 min",
-    href: "/facturacion",
-    status: "warning",
-  },
-  {
-    id: "notif-2",
-    initials: "LQ",
-    title: "Liquidación mensual",
-    action: "cierra el período operativo de",
-    target: "Inversores Pool",
-    category: "Liquidación",
-    time: "Hace 1 h",
-    href: "/liquidacion",
-    status: "info",
-  },
-  {
-    id: "notif-3",
-    initials: "YP",
-    title: "YPF / AESA",
-    action: "confirmó nueva estadía corporativa en",
-    target: "2B · 12 noches",
-    category: "Reservas",
-    time: "Hace 3 h",
-    href: "/unidades",
-    status: "success",
-  },
-  {
-    id: "notif-4",
-    initials: "AN",
-    title: "Administración Neuquén",
-    action: "cargó comprobante de gastos en",
-    target: "Servicios y Seguros",
-    category: "Gastos",
-    time: "Ayer",
-    href: "/gastos",
-    status: "neutral",
-  },
-];
+const READ_STORAGE_KEY = "sur_notifications_read_ids";
+const CLEARED_STORAGE_KEY = "sur_notifications_cleared_ids";
 
 const STATUS_DOT_CLASS: Record<SurNotification["status"], string> = {
   warning: "bg-amber-500",
@@ -70,15 +27,222 @@ const STATUS_DOT_CLASS: Record<SurNotification["status"], string> = {
   neutral: "bg-gray-400",
 };
 
+const storageListeners = new Set<() => void>();
+
+function subscribeStorage(callback: () => void): () => void {
+  storageListeners.add(callback);
+  const handleStorage = (event: StorageEvent) => {
+    if (event.key === READ_STORAGE_KEY || event.key === CLEARED_STORAGE_KEY) {
+      callback();
+    }
+  };
+  if (typeof window !== "undefined") {
+    window.addEventListener("storage", handleStorage);
+  }
+  return () => {
+    storageListeners.delete(callback);
+    if (typeof window !== "undefined") {
+      window.removeEventListener("storage", handleStorage);
+    }
+  };
+}
+
+function getStorageSnapshot(key: string): string {
+  if (typeof window === "undefined") return "[]";
+  try {
+    return window.localStorage.getItem(key) ?? "[]";
+  } catch {
+    return "[]";
+  }
+}
+
+function parseStoredIds(raw: string): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string"));
+  } catch {
+    return new Set();
+  }
+}
+
+function writeStoredIds(key: string, ids: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(Array.from(ids)));
+  } catch {
+    // Ignore storage quota or privacy mode errors
+  }
+  storageListeners.forEach((listener) => listener());
+}
+
+function getInitials(label: string): string {
+  const words = label
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0);
+  if (words.length === 0) return "SR";
+  if (words.length === 1) return words[0].slice(0, 2).toUpperCase();
+  return `${words[0][0]}${words[1][0]}`.toUpperCase();
+}
+
+function formatArs(value: number): string {
+  return new Intl.NumberFormat("es-AR", {
+    style: "currency",
+    currency: "ARS",
+    maximumFractionDigits: 0,
+  }).format(value);
+}
+
 export function NotificationDropdown() {
+  const {
+    selectedMes,
+    reservasMes,
+    resumenMes,
+    inversores,
+    inversoresLiquidacion,
+    gastosExtra,
+  } = useSurData();
+
   const [isOpen, setIsOpen] = useState(false);
-  const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
-  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const readRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => getStorageSnapshot(READ_STORAGE_KEY),
+    () => "[]"
+  );
+  const clearedRaw = useSyncExternalStore(
+    subscribeStorage,
+    () => getStorageSnapshot(CLEARED_STORAGE_KEY),
+    () => "[]"
+  );
+  const readIds = useMemo(() => parseStoredIds(readRaw), [readRaw]);
+  const clearedIds = useMemo(() => parseStoredIds(clearedRaw), [clearedRaw]);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const visibleNotifications = SUR_NOTIFICATIONS.filter(
-    (n) => !dismissedIds.has(n.id)
-  );
+  const alerts = useMemo<SurNotification[]>(() => {
+    const items: SurNotification[] = [];
+
+    // 1. Facturas pendientes de cobro
+    const pendientes = reservasMes.filter((r) => r.estado === "Pendiente");
+    if (pendientes.length > 0 && pendientes.length <= 3) {
+      for (const reserva of pendientes) {
+        items.push({
+          id: `factura-pendiente-${reserva.id}`,
+          initials: getInitials(reserva.empresa),
+          title: reserva.empresa,
+          action: "tiene una factura pendiente de cobro en",
+          target: `Depto ${reserva.depto}`,
+          category: "Cobranzas",
+          time: reserva.fechaEmision || resumenMes.label,
+          href: "/facturacion",
+          status: "warning",
+        });
+      }
+    } else if (pendientes.length > 3) {
+      items.push({
+        id: `facturas-pendientes-${selectedMes}-${pendientes.length}`,
+        initials: "FC",
+        title: `${pendientes.length} facturas pendientes`,
+        action: "de cobro registradas en",
+        target: resumenMes.label,
+        category: "Cobranzas",
+        time: resumenMes.label,
+        href: "/facturacion",
+        status: "warning",
+      });
+    }
+
+    // 2. Transferencias pendientes del mes
+    if (resumenMes.totalDistribuible > 0) {
+      const pendingTransfers = inversoresLiquidacion.filter(
+        (inv) => inv.porcentaje > 0 && inv.estadoPago === "Pendiente"
+      ).length;
+      if (pendingTransfers > 0) {
+        const plural = pendingTransfers === 1 ? "liquidación pendiente" : "liquidaciones pendientes";
+        items.push({
+          id: `transferencias-pendientes-${selectedMes}-${pendingTransfers}`,
+          initials: "LQ",
+          title: `${pendingTransfers} ${plural}`,
+          action: "de transferencia ·",
+          target: resumenMes.label,
+          category: "Liquidación",
+          time: resumenMes.label,
+          href: "/",
+          status: "info",
+        });
+      }
+    }
+
+    // 3. Inversores con datos incompletos (email o CBU faltante)
+    const uniqueInvestors = new Map<string, { hasEmail: boolean; hasCbu: boolean }>();
+    for (const inv of inversores) {
+      const key =
+        inv.cuit?.trim() ||
+        inv.email?.trim().toLowerCase() ||
+        inv.nombre.trim().toLowerCase();
+      if (!key) continue;
+      const existing = uniqueInvestors.get(key) ?? { hasEmail: false, hasCbu: false };
+      uniqueInvestors.set(key, {
+        hasEmail: existing.hasEmail || Boolean(inv.email?.trim()),
+        hasCbu: existing.hasCbu || Boolean(inv.cbu?.trim()),
+      });
+    }
+    let incompleteCount = 0;
+    for (const info of uniqueInvestors.values()) {
+      if (!info.hasEmail || !info.hasCbu) incompleteCount += 1;
+    }
+    if (incompleteCount > 0) {
+      const plural = incompleteCount === 1 ? "inversor" : "inversores";
+      items.push({
+        id: `inversores-incompletos-${incompleteCount}`,
+        initials: "IN",
+        title: `${incompleteCount} ${plural} sin email o CBU cargado`,
+        action: "en",
+        target: "Inversores",
+        category: "Liquidación",
+        time: "Actual",
+        href: "/liquidacion",
+        status: "warning",
+      });
+    }
+
+    // 4. Gastos extraordinarios únicos del mes
+    const gastosUnicosMes = gastosExtra.filter(
+      (g) => g.mes === selectedMes && g.frecuencia === "Unico"
+    );
+    if (gastosUnicosMes.length > 0) {
+      const totalMonto = gastosUnicosMes.reduce(
+        (sum, g) => sum + (Number.isFinite(g.monto) ? g.monto : 0),
+        0
+      );
+      const plural =
+        gastosUnicosMes.length === 1
+          ? "gasto extraordinario"
+          : "gastos extraordinarios";
+      items.push({
+        id: `gastos-unicos-${selectedMes}-${gastosUnicosMes.length}-${Math.round(totalMonto)}`,
+        initials: "GE",
+        title: `${gastosUnicosMes.length} ${plural}`,
+        action: `en ${resumenMes.label} por`,
+        target: formatArs(totalMonto),
+        category: "Gastos",
+        time: resumenMes.label,
+        href: "/gastos",
+        status: "neutral",
+      });
+    }
+
+    return items;
+  }, [
+    selectedMes,
+    reservasMes,
+    resumenMes,
+    inversores,
+    inversoresLiquidacion,
+    gastosExtra,
+  ]);
+
+  const visibleNotifications = alerts.filter((n) => !clearedIds.has(n.id));
   const hasUnread = visibleNotifications.some((n) => !readIds.has(n.id));
 
   useEffect(() => {
@@ -110,42 +274,29 @@ export function NotificationDropdown() {
   };
 
   const handleMarkAsRead = (id: string) => {
-    setReadIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
+    if (readIds.has(id)) return;
+    const next = new Set(readIds);
+    next.add(id);
+    writeStoredIds(READ_STORAGE_KEY, next);
   };
 
   const handleDismiss = (id: string) => {
-    setDismissedIds((prev) => {
-      if (prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.add(id);
-      return next;
-    });
+    if (clearedIds.has(id)) return;
+    const next = new Set(clearedIds);
+    next.add(id);
+    writeStoredIds(CLEARED_STORAGE_KEY, next);
   };
 
   const handleMarkAllAsRead = () => {
-    setReadIds((prev) => {
-      const next = new Set(prev);
-      visibleNotifications.forEach((n) => next.add(n.id));
-      return next;
-    });
+    const next = new Set(readIds);
+    visibleNotifications.forEach((n) => next.add(n.id));
+    writeStoredIds(READ_STORAGE_KEY, next);
   };
 
   const handleClearAll = () => {
-    setDismissedIds((prev) => {
-      const next = new Set(prev);
-      visibleNotifications.forEach((n) => next.add(n.id));
-      return next;
-    });
-  };
-
-  const handleRestoreDemo = () => {
-    setDismissedIds(new Set());
-    setReadIds(new Set());
+    const next = new Set(clearedIds);
+    visibleNotifications.forEach((n) => next.add(n.id));
+    writeStoredIds(CLEARED_STORAGE_KEY, next);
   };
 
   return (
@@ -155,7 +306,7 @@ export function NotificationDropdown() {
         onClick={handleToggle}
         aria-expanded={isOpen}
         aria-label="Abrir notificaciones"
-        className="relative flex h-10 w-10 items-center justify-center rounded-[10px] border border-gray-200 bg-white text-gray-500 shadow-theme-xs transition-colors hover:bg-gray-50 hover:text-gray-700 sm:h-11 sm:w-11"
+        className="relative flex h-10 w-10 items-center justify-center rounded-[10px] border border-[#e4e7ec] bg-white text-gray-500 shadow-theme-xs transition-colors hover:bg-gray-50 hover:text-gray-700 focus:outline-none sm:h-11 sm:w-11"
       >
         {hasUnread && (
           <span className="absolute right-0 -top-0.5 z-10 flex h-2 w-2 translate-x-1/2 rounded-full bg-orange-400">
@@ -169,7 +320,7 @@ export function NotificationDropdown() {
         <div
           role="dialog"
           aria-label="Notificaciones"
-          className="absolute right-0 z-50 mt-3 w-[340px] overflow-hidden rounded-2xl border border-gray-200 bg-white p-3 shadow-theme-lg sm:w-[361px]"
+          className="absolute right-0 z-50 mt-3 w-[340px] overflow-hidden rounded-2xl border border-[#e4e7ec] bg-white p-3 shadow-theme-lg sm:w-[361px]"
         >
           <div className="flex items-center justify-between gap-2 pb-3">
             <h5 className="text-base font-semibold text-gray-800">
@@ -203,7 +354,7 @@ export function NotificationDropdown() {
             </div>
           </div>
 
-          <div className="h-px bg-gray-200" />
+          <div className="h-px bg-[#e4e7ec]" />
 
           <div className="custom-scrollbar max-h-80 overflow-y-auto py-1">
             {visibleNotifications.length === 0 ? (
@@ -211,13 +362,6 @@ export function NotificationDropdown() {
                 <p className="text-sm text-gray-500">
                   No tenés notificaciones pendientes
                 </p>
-                <button
-                  type="button"
-                  onClick={handleRestoreDemo}
-                  className="mt-2 rounded-md px-2.5 py-1 text-xs font-medium text-[#465fff] transition-colors hover:bg-[#465fff]/10"
-                >
-                  Restaurar demo
-                </button>
               </div>
             ) : (
               <div className="flex flex-col">
@@ -235,7 +379,7 @@ export function NotificationDropdown() {
                         isRead ? "bg-transparent" : "bg-[#465fff]/[0.03]"
                       }`}
                     >
-                      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-gray-200 bg-gray-50 text-xs font-semibold text-gray-700">
+                      <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#e4e7ec] bg-gray-50 text-xs font-semibold text-gray-700">
                         {item.initials}
                         <span
                           className={`absolute right-0 bottom-0 h-2.5 w-2.5 rounded-full border-2 border-white ${STATUS_DOT_CLASS[item.status]}`}
@@ -325,7 +469,7 @@ export function NotificationDropdown() {
           <Link
             href="/facturacion"
             onClick={() => setIsOpen(false)}
-            className="mt-2 flex h-10 w-full items-center justify-center rounded-[10px] border border-gray-300 bg-white px-4 text-sm font-medium text-gray-700 shadow-theme-xs transition-colors hover:bg-gray-50 hover:text-gray-800"
+            className="mt-2 flex h-10 w-full items-center justify-center rounded-[10px] border border-[#e4e7ec] bg-white px-4 text-sm font-medium text-gray-700 shadow-theme-xs transition-colors hover:bg-gray-50 hover:text-gray-800"
           >
             Ver todas las alertas
           </Link>
