@@ -2237,7 +2237,16 @@ export function LiquidacionesMesTable({
     const gruposMap = new Map<string, InversorAgrupado>();
 
     for (const inv of inversoresLiquidacion) {
-      const key = inv.email ? inv.email.toLowerCase() : inv.id;
+      const normalizedCuit = (inv.cuit ?? "").replace(/\D/g, "");
+      const normalizedEmail = (inv.email ?? "").trim().toLowerCase();
+      const normalizedName = (inv.nombre ?? "").trim().toLowerCase();
+      const key = normalizedCuit
+        ? `cuit:${normalizedCuit}`
+        : normalizedEmail
+          ? `email:${normalizedEmail}`
+          : normalizedName
+            ? `name:${normalizedName}`
+            : inv.id;
       const parsedUnidad = inv.unidad
         ? parseParticipacionUnidad(inv.unidad)
         : null;
