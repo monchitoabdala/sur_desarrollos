@@ -5,13 +5,21 @@ import {
   Bell,
   Coins,
   Database,
+  Mail,
+  Plus,
   RotateCcw,
   Save,
   SlidersHorizontal,
+  X,
 } from "lucide-react";
 import { useSurData } from "@/context/SurDataContext";
 import { DesarrolloId } from "@/data/sur-mock";
 import { FloatingToast, FloatingToastVariant } from "@/components/ui";
+import {
+  isValidEmail,
+  saveMailCcList,
+  useMailCcList,
+} from "@/lib/mail-cc-config";
 
 type CriterioContable = "Percibido" | "Devengado";
 type MonedaReporte = "ARS" | "USD";
@@ -144,6 +152,8 @@ function SegmentedControl<T extends string>({
 
 export default function ConfiguracionPoolPage() {
   const { desarrolloActual, selectedDesarrollo } = useSurData();
+  const ccList = useMailCcList();
+  const [newCcEmail, setNewCcEmail] = useState("");
 
   const [savedByDesarrollo, setSavedByDesarrollo] = useState<
     Partial<Record<DesarrolloId, PoolConfigState>>
@@ -264,6 +274,30 @@ export default function ConfiguracionPoolPage() {
     }));
 
     showToast(`Parámetros guardados para ${desarrolloActual.nombre}.`);
+  };
+
+  const handleAddCc = () => {
+    const candidate = newCcEmail.trim().toLowerCase();
+    if (!candidate) {
+      showToast("Ingresá una dirección de correo electrónico.", "error");
+      return;
+    }
+    if (!isValidEmail(candidate)) {
+      showToast("La dirección de correo no tiene un formato válido.", "error");
+      return;
+    }
+    if (ccList.some((email) => email.toLowerCase() === candidate)) {
+      showToast("Ese correo ya está en la lista de copias (CC).", "error");
+      return;
+    }
+    saveMailCcList([...ccList, candidate]);
+    setNewCcEmail("");
+    showToast(`Se agregó ${candidate} a las copias de correo (CC).`);
+  };
+
+  const handleRemoveCc = (emailToRemove: string) => {
+    saveMailCcList(ccList.filter((email) => email !== emailToRemove));
+    showToast(`Se quitó ${emailToRemove} de las copias de correo (CC).`);
   };
 
   return (
@@ -544,6 +578,78 @@ export default function ConfiguracionPoolPage() {
                 updateConfig({ alertaDesviosMantenimiento })
               }
             />
+          </div>
+        </section>
+
+        {/* 4. Copias de correo (CC) */}
+        <section className="rounded-2xl border border-[#e4e7ec] bg-white p-6 lg:col-span-2">
+          <div className="flex items-start gap-3 border-b border-[#f2f4f7] pb-4">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-[#e4e7ec] bg-[#f9fafb] text-[#101828]">
+              <Mail className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[#101828]">
+                Copias de correo (CC)
+              </h2>
+              <p className="mt-0.5 text-xs text-[#667085]">
+                Todos los correos salientes (liquidaciones y notificaciones) envían una copia a estas direcciones.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 space-y-4">
+            {ccList.length === 0 ? (
+              <div className="rounded-lg border border-dashed border-[#e4e7ec] bg-[#f9fafb] px-4 py-3 text-xs text-[#667085]">
+                No hay direcciones configuradas en copia (CC).
+              </div>
+            ) : (
+              <ul className="flex flex-wrap gap-2">
+                {ccList.map((email) => (
+                  <li
+                    key={email}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#e4e7ec] bg-[#f9fafb] py-1 pr-1.5 pl-3 text-xs font-medium text-[#344054]"
+                  >
+                    <span>{email}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveCc(email)}
+                      aria-label={`Quitar ${email} de copias de correo`}
+                      className="inline-flex h-5 w-5 cursor-pointer items-center justify-center rounded-full text-[#667085] transition-colors hover:bg-[#e4e7ec] hover:text-[#101828] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#101828]"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label htmlFor="new-cc-email" className="sr-only">
+                Agregar correo en copia (CC)
+              </label>
+              <input
+                id="new-cc-email"
+                type="email"
+                value={newCcEmail}
+                onChange={(e) => setNewCcEmail(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddCc();
+                  }
+                }}
+                placeholder="nombre@dominio.com"
+                className="w-full max-w-sm rounded-lg border border-[#e4e7ec] bg-white px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#101828] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={handleAddCc}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[#e4e7ec] bg-white px-3.5 py-2 text-xs font-medium text-[#101828] transition-colors hover:bg-[#f9fafb] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#101828]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Agregar
+              </button>
+            </div>
           </div>
         </section>
       </div>

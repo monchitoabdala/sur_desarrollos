@@ -286,21 +286,6 @@ function drawPageOne(
       MARGIN_X,
       noteY,
     );
-
-    if (porcentajeTotal > 0) {
-      const propAmount = Math.round(pendiente * (porcentajeTotal / 100));
-      doc.setFontSize(7.8);
-      doc.setTextColor(...COLOR_SUBTLE);
-      doc.text(
-        fitText(
-          doc,
-          `Tu participación proporcional (${porcentajeTotal}%): ${formatMoney(propAmount)} (informativo · pendiente de cobro)`,
-          CONTENT_WIDTH,
-        ),
-        MARGIN_X,
-        noteY + 5,
-      );
-    }
   }
 }
 
@@ -355,7 +340,7 @@ function drawPageTwo(
     subItems?: GastoExtraPdfItem[];
   }[] = [
     {
-      concepto: `Ingresos cobrados (${resumen.reservasCobradas} reservas)`,
+      concepto: "Ingresos cobrados",
       importe: formatMoney(resumen.cobradoNeto),
     },
     {
@@ -440,7 +425,7 @@ function drawPageTwo(
 
   const pendienteMes = params.pendienteCobrarMes ?? 0;
   if (pendienteMes > 0) {
-    const noteHeight = porcentajeTotal > 0 ? 15 : 9.5;
+    const noteHeight = 9.5;
     if (y + noteHeight > PAGE_CONTENT_BOTTOM_Y) {
       doc.addPage();
       drawMinimalHeader(doc, params);
@@ -456,22 +441,6 @@ function drawPageTwo(
       y + 6,
     );
     doc.text(formatMoney(pendienteMes), RIGHT_X, y + 6, { align: "right" });
-
-    if (porcentajeTotal > 0) {
-      const propAmount = Math.round(pendienteMes * (porcentajeTotal / 100));
-      doc.setFontSize(7.8);
-      doc.setTextColor(...COLOR_SUBTLE);
-      doc.text(
-        fitText(
-          doc,
-          `Tu participación proporcional (${porcentajeTotal}%, informativo · pendiente de cobro)`,
-          118,
-        ),
-        MARGIN_X,
-        y + 11.2,
-      );
-      doc.text(formatMoney(propAmount), RIGHT_X, y + 11.2, { align: "right" });
-    }
 
     y += noteHeight;
     doc.setDrawColor(...COLOR_BORDER);
@@ -621,20 +590,16 @@ function drawPageThree(
 
   const cxcRows = [
     {
-      label: `Facturado total (${resumen.totalReservas} reservas)`,
+      label: "Facturado total",
       value: formatMoney(resumen.facturadoTotal),
     },
     {
-      label: `Cobrado neto (${resumen.reservasCobradas} reservas)`,
+      label: "Cobrado neto",
       value: formatMoney(resumen.cobradoNeto),
     },
     {
-      label: `Pendiente a cobrar (${resumen.reservasPendientes} reservas)`,
+      label: "Pendiente a cobrar",
       value: formatMoney(resumen.pendienteCobrar),
-    },
-    {
-      label: "Neto proyectado sobre facturado",
-      value: formatMoney(resumen.netoFacturado),
     },
   ];
 
