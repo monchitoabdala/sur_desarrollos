@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { ActionButton } from "./ActionButton";
+import { useMailCcList } from "@/lib/mail-cc-config";
 
 export interface QuickNotifyRecipient {
   id: string;
@@ -82,6 +83,7 @@ function QuickNotifyModalContent({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const ccList = useMailCcList();
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -144,6 +146,7 @@ function QuickNotifyModalContent({
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 to: email,
+                cc: ccList,
                 subject: trimmedSubject,
                 text: trimmedMessage,
               }),
@@ -369,6 +372,13 @@ function QuickNotifyModalContent({
                     );
                   })}
                 </div>
+              )}
+
+              {activeChannel === "mail" && ccList.length > 0 && (
+                <p className="mt-1.5 text-[11px] text-[#667085]">
+                  <span className="font-medium text-[#475467]">CC:</span>{" "}
+                  {ccList.join(", ")}
+                </p>
               )}
             </div>
 
