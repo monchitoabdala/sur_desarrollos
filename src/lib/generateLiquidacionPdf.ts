@@ -33,6 +33,7 @@ export interface BuildLiquidacionPdfParams {
   mailType: "liquidacion" | "cobro";
   gastosExtraItems?: GastoExtraPdfItem[];
   pendienteCobrarMes?: number;
+  comentarioAdicional?: string;
 }
 
 export interface BuildLiquidacionPdfResult {
@@ -639,8 +640,62 @@ function drawPageThree(
   );
   doc.text(noteLines, MARGIN_X, y);
 
-  // 3. Cierre tipográfico limpio al pie
+  const lineHeightMm = 4.2;
+  y += noteLines.length * lineHeightMm;
+
+  // 3. Comentario adicional (opcional)
+  const comentario = params.comentarioAdicional?.trim();
   const sigY = 236;
+  const sigSafeLimitY = sigY - 14;
+
+  if (comentario) {
+    const normalizedComment = comentario.replace(/\r\n/g, "\n");
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.8);
+    const commentLines = doc.splitTextToSize(
+      normalizedComment,
+      CONTENT_WIDTH,
+    ) as string[];
+
+    y += 14;
+
+    const minBlockStartHeight = 5.5 + lineHeightMm;
+
+    if (y + minBlockStartHeight > sigSafeLimitY) {
+      doc.addPage();
+      drawMinimalHeader(doc, params);
+      y = 40;
+    }
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9.5);
+    doc.setTextColor(...COLOR_INK);
+    doc.text("Comentario adicional", MARGIN_X, y);
+
+    y += 5.5;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(8.8);
+    doc.setTextColor(...COLOR_SECONDARY);
+
+    for (const line of commentLines) {
+      if (y + lineHeightMm > PAGE_CONTENT_BOTTOM_Y) {
+        doc.addPage();
+        drawMinimalHeader(doc, params);
+        y = 40;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(8.8);
+        doc.setTextColor(...COLOR_SECONDARY);
+      }
+      doc.text(line, MARGIN_X, y);
+      y += lineHeightMm;
+    }
+  }
+
+  // 4. Cierre tipográfico limpio al pie
+  if (y > sigSafeLimitY) {
+    doc.addPage();
+    drawMinimalHeader(doc, params);
+  }
   doc.setDrawColor(...COLOR_BORDER);
   doc.setLineWidth(0.35);
   doc.line(MARGIN_X, sigY, MARGIN_X + 54, sigY);

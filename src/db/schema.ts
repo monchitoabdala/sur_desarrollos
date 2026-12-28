@@ -157,6 +157,7 @@ export const pagosInversores = pgTable(
     fechaMailEnviado: text("fecha_mail_enviado"),
     whatsappEnviado: boolean("whatsapp_enviado").notNull().default(false),
     fechaWhatsappEnviado: text("fecha_whatsapp_enviado"),
+    comentarioAdicional: text("comentario_adicional"),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
   },
   (table) => [

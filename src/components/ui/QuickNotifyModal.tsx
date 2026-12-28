@@ -28,6 +28,23 @@ export interface QuickNotifyModalProps {
   contextLabel?: string;
   defaultSubject?: string;
   defaultMessage?: string;
+  showAdditionalComment?: boolean;
+  defaultAdditionalComment?: string;
+  onAdditionalCommentSubmit?: (comment: string) => Promise<void> | void;
+  buildMailPayload?: (args: {
+    subject: string;
+    message: string;
+    additionalComment: string;
+    recipient: QuickNotifyRecipient;
+  }) => Promise<{
+    html?: string;
+    text?: string;
+    attachment?: {
+      fileName: string;
+      contentBase64: string;
+      contentType: string;
+    };
+  } | null>;
   onClose: () => void;
   onSent?: (summary: string) => void;
 }
@@ -45,6 +62,10 @@ export function QuickNotifyModal({
   contextLabel,
   defaultSubject = "",
   defaultMessage = "",
+  showAdditionalComment = false,
+  defaultAdditionalComment = "",
+  onAdditionalCommentSubmit,
+  buildMailPayload,
   onClose,
   onSent,
 }: QuickNotifyModalProps) {
@@ -52,12 +73,16 @@ export function QuickNotifyModal({
 
   return (
     <QuickNotifyModalContent
-      key={`${channel}:${defaultSubject}:${defaultMessage}`}
+      key={`${channel}:${defaultSubject}:${defaultMessage}:${defaultAdditionalComment}`}
       channel={channel}
       recipients={recipients}
       contextLabel={contextLabel}
       defaultSubject={defaultSubject}
       defaultMessage={defaultMessage}
+      showAdditionalComment={showAdditionalComment}
+      defaultAdditionalComment={defaultAdditionalComment}
+      onAdditionalCommentSubmit={onAdditionalCommentSubmit}
+      buildMailPayload={buildMailPayload}
       onClose={onClose}
       onSent={onSent}
     />
@@ -72,6 +97,10 @@ function QuickNotifyModalContent({
   contextLabel,
   defaultSubject = "",
   defaultMessage = "",
+  showAdditionalComment = false,
+  defaultAdditionalComment = "",
+  onAdditionalCommentSubmit,
+  buildMailPayload,
   onClose,
   onSent,
 }: QuickNotifyModalContentProps) {
@@ -80,6 +109,9 @@ function QuickNotifyModalContent({
   );
   const [subject, setSubject] = useState(defaultSubject);
   const [message, setMessage] = useState(defaultMessage);
+  const [additionalComment, setAdditionalComment] = useState(
+    defaultAdditionalComment,
+  );
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -119,6 +151,7 @@ function QuickNotifyModalContent({
 
     const trimmedSubject = subject.trim();
     const trimmedMessage = message.trim();
+    const trimmedAdditionalComment = additionalComment.trim();
 
     if (validEmailRecipients.length === 0) {
       setError("Ninguno de los destinatarios tiene un email valido.");
@@ -137,19 +170,41 @@ function QuickNotifyModalContent({
     setError(null);
 
     try {
+      if (onAdditionalCommentSubmit) {
+        await onAdditionalCommentSubmit(trimmedAdditionalComment);
+      }
+
       const results = await Promise.all(
         validEmailRecipients.map(async (recipient) => {
           const email = recipient.email!.trim();
           try {
+            const customPayload = buildMailPayload
+              ? await buildMailPayload({
+                  subject: trimmedSubject,
+                  message: trimmedMessage,
+                  additionalComment: trimmedAdditionalComment,
+                  recipient,
+                })
+              : null;
+
+            const requestBody: Record<string, unknown> = {
+              to: email,
+              cc: ccList,
+              subject: trimmedSubject,
+              text: customPayload?.text ?? trimmedMessage,
+            };
+
+            if (customPayload?.html) {
+              requestBody.html = customPayload.html;
+            }
+            if (customPayload?.attachment) {
+              requestBody.attachment = customPayload.attachment;
+            }
+
             const response = await fetch("/api/mail/send", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                to: email,
-                cc: ccList,
-                subject: trimmedSubject,
-                text: trimmedMessage,
-              }),
+              body: JSON.stringify(requestBody),
             });
 
             const data = (await response.json().catch(() => null)) as {
@@ -204,6 +259,12 @@ function QuickNotifyModalContent({
         failed[0]?.error
           ? `No se pudo enviar el correo: ${failed[0].error}`
           : "No se pudo enviar el correo.",
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo guardar el comentario adicional.",
       );
     } finally {
       setSending(false);
@@ -421,6 +482,31 @@ function QuickNotifyModalContent({
                 className="w-full resize-y rounded-lg border border-[#e4e7ec] bg-white px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-1 focus:ring-[#465fff] disabled:bg-[#f9fafb] disabled:text-[#667085]"
               />
             </div>
+
+            {/* Additional comment (optional) */}
+            {showAdditionalComment && activeChannel === "mail" && (
+              <div>
+                <label
+                  htmlFor="quick-notify-additional-comment"
+                  className="mb-1.5 block text-xs font-medium text-[#344054]"
+                >
+                  Comentario adicional (opcional)
+                </label>
+                <textarea
+                  id="quick-notify-additional-comment"
+                  rows={3}
+                  value={additionalComment}
+                  onChange={(e) => setAdditionalComment(e.target.value)}
+                  disabled={sending}
+                  placeholder="Agrega una aclaracion o nota para esta liquidacion..."
+                  className="w-full resize-y rounded-lg border border-[#e4e7ec] bg-white px-3 py-2 text-sm text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none focus:ring-1 focus:ring-[#465fff] disabled:bg-[#f9fafb] disabled:text-[#667085]"
+                />
+                <p className="mt-1 text-[11px] text-[#667085]">
+                  Se guarda en la liquidación y se incluye en el correo y en el
+                  PDF adjunto.
+                </p>
+              </div>
+            )}
 
             {/* Error alert */}
             {error && (

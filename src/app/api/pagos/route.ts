@@ -84,6 +84,7 @@ async function upsertPago(req: NextRequest) {
       let fechaMailEnviado = existing?.fechaMailEnviado ?? null;
       let whatsappEnviado = existing?.whatsappEnviado ?? false;
       let fechaWhatsappEnviado = existing?.fechaWhatsappEnviado ?? null;
+      let comentarioAdicional = existing?.comentarioAdicional ?? null;
 
       if (body.estadoPago !== undefined) {
         if (!isOneOf(body.estadoPago, ESTADOS_PAGO)) {
@@ -121,6 +122,17 @@ async function upsertPago(req: NextRequest) {
           : null;
       }
 
+      if (body.comentarioAdicional !== undefined) {
+        if (body.comentarioAdicional === null) {
+          comentarioAdicional = null;
+        } else if (typeof body.comentarioAdicional === "string") {
+          const trimmed = body.comentarioAdicional.trim();
+          comentarioAdicional = trimmed.length > 0 ? trimmed : null;
+        } else {
+          return badRequest("comentarioAdicional debe ser texto o null");
+        }
+      }
+
       const [row] = await db
         .insert(schema.pagosInversores)
         .values({
@@ -134,6 +146,7 @@ async function upsertPago(req: NextRequest) {
           fechaMailEnviado,
           whatsappEnviado,
           fechaWhatsappEnviado,
+          comentarioAdicional,
           updatedAt: new Date(),
         })
         .onConflictDoUpdate({
@@ -150,6 +163,7 @@ async function upsertPago(req: NextRequest) {
             fechaMailEnviado,
             whatsappEnviado,
             fechaWhatsappEnviado,
+            comentarioAdicional,
             updatedAt: new Date(),
           },
         })
@@ -173,5 +187,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
+  return upsertPago(req);
+}
+
+export async function PUT(req: NextRequest) {
   return upsertPago(req);
 }

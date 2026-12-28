@@ -276,6 +276,7 @@ export interface PagoInversorMes {
   fechaPago: string | null;
   mailEnviado?: boolean;
   fechaMailEnviado?: string | null;
+  comentarioAdicional?: string | null;
 }
 
 export interface InversorLiquidacion extends InversorPool {
@@ -284,6 +285,7 @@ export interface InversorLiquidacion extends InversorPool {
   fechaPago: string | null;
   mailEnviado?: boolean;
   fechaMailEnviado?: string | null;
+  comentarioAdicional?: string | null;
   montoLiquidar: number;
 }
 
