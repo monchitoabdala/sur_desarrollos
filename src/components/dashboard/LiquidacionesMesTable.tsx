@@ -60,6 +60,7 @@ import {
   useSurData,
 } from "@/context/SurDataContext";
 import { buildLiquidacionPdf } from "@/lib/generateLiquidacionPdf";
+import { buildLiquidacionEmail } from "@/lib/buildLiquidacionEmail";
 import { useDragSelect } from "@/hooks/useDragSelect";
 import {
   AutomatizacionesModal,
@@ -89,6 +90,50 @@ const DEFAULT_COLUMN_ORDER: ColumnId[] = [
 ];
 
 const STORAGE_KEY = "sur_liquidaciones_col_order_v3";
+const GENERATED_PDF_STORAGE_KEY = "sur_liquidaciones_generated_pdf_v1";
+
+type GeneratedPdfEntry = { fileName: string; generatedAt: string };
+
+function readGeneratedPdfStore(): Record<string, GeneratedPdfEntry> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(GENERATED_PDF_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return {};
+    }
+    const result: Record<string, GeneratedPdfEntry> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (
+        value &&
+        typeof value === "object" &&
+        typeof (value as { fileName?: unknown }).fileName === "string" &&
+        typeof (value as { generatedAt?: unknown }).generatedAt === "string"
+      ) {
+        result[key] = {
+          fileName: (value as { fileName: string }).fileName,
+          generatedAt: (value as { generatedAt: string }).generatedAt,
+        };
+      }
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function writeGeneratedPdfStore(next: Record<string, GeneratedPdfEntry>) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      GENERATED_PDF_STORAGE_KEY,
+      JSON.stringify(next),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 const COLUMN_META: Record<
   ColumnId,
@@ -225,6 +270,7 @@ interface InversorAgrupado {
   mailEnviado: boolean;
   fechaMailEnviado: string | null;
   preferenciaNotificacion: PreferenciaNotificacion;
+  comentarioAdicional: string | null;
 }
 
 interface ComprobanteAdjunto {
@@ -1705,6 +1751,37 @@ export function LiquidacionesMesTable({
   const [mailPreviewKey, setMailPreviewKey] = useState<string | null>(null);
   const [attachPdf, setAttachPdf] = useState(true);
   const [emailModalTab, setEmailModalTab] = useState<"email" | "pdf">("email");
+  const [savedComentarios, setSavedComentarios] = useState<
+    Record<string, string | null>
+  >({});
+  const [mailAdditionalComment, setMailAdditionalComment] = useState("");
+  const [isSendingMail, setIsSendingMail] = useState(false);
+  const [mailSendError, setMailSendError] = useState<string | null>(null);
+
+  const getComentarioKey = useCallback(
+    (inversorId: string) =>
+      `${desarrolloActual.id}::${resumenMes.mes}::${inversorId}`,
+    [desarrolloActual.id, resumenMes.mes],
+  );
+
+  const getPdfPersistKey = useCallback(
+    (groupKey: string) =>
+      `${desarrolloActual.id}::${resumenMes.mes}::${groupKey}`,
+    [desarrolloActual.id, resumenMes.mes],
+  );
+
+  const getEffectiveComentario = useCallback(
+    (inversorIds: string[], fallback?: string | null): string => {
+      for (const id of inversorIds) {
+        const key = getComentarioKey(id);
+        if (key in savedComentarios) {
+          return savedComentarios[key] ?? "";
+        }
+      }
+      return fallback?.trim() ?? "";
+    },
+    [getComentarioKey, savedComentarios],
+  );
 
   const previewGrupo = useMemo(() => {
     if (!mailModalTarget) return null;
@@ -1722,12 +1799,30 @@ export function LiquidacionesMesTable({
     setMailPreviewKey(null);
     setEmailModalTab("email");
     setAttachPdf(true);
+    setMailAdditionalComment("");
+    setMailSendError(null);
+    setIsSendingMail(false);
   }, []);
 
-  const openMailModal = useCallback((target: MailModalTarget) => {
-    setShowMailFullPreview(false);
-    setMailModalTarget(target);
-  }, []);
+  const openMailModal = useCallback(
+    (target: MailModalTarget) => {
+      setShowMailFullPreview(false);
+      setMailSendError(null);
+      setIsSendingMail(false);
+      if (target?.type === "single") {
+        setMailAdditionalComment(
+          getEffectiveComentario(
+            target.grupo.inversorIds,
+            target.grupo.comentarioAdicional,
+          ),
+        );
+      } else {
+        setMailAdditionalComment("");
+      }
+      setMailModalTarget(target);
+    },
+    [getEffectiveComentario],
+  );
 
   const handleToggleAttachPdf = useCallback((next: boolean) => {
     setAttachPdf(next);
@@ -1759,6 +1854,7 @@ export function LiquidacionesMesTable({
       mailType: activeMailType === "liquidacion" ? "liquidacion" : "cobro",
       gastosExtraItems: gastosExtraItemsMes,
       pendienteCobrarMes,
+      comentarioAdicional: mailAdditionalComment.trim() || undefined,
     });
 
     return {
@@ -1773,6 +1869,7 @@ export function LiquidacionesMesTable({
     desarrolloActual.nombre,
     desarrolloActual.ubicacion,
     gastosExtraItemsMes,
+    mailAdditionalComment,
     mailModalTarget,
     pendienteCobrarMes,
     previewGrupo,
@@ -1857,23 +1954,10 @@ export function LiquidacionesMesTable({
   const [comprobantesByKey, setComprobantesByKey] = useState<
     Record<string, ComprobanteAdjunto>
   >({});
-  const [removedAutoPdfByKey, setRemovedAutoPdfByKey] = useState<
-    Record<string, boolean>
-  >({});
   const [generatedLiquidacionPdfByKey, setGeneratedLiquidacionPdfByKey] =
-    useState<
-      Record<string, { fileName: string; url: string; generatedAt: string }>
-    >({});
-  const generatedLiquidacionPdfRef = useRef(generatedLiquidacionPdfByKey);
+    useState<Record<string, GeneratedPdfEntry>>({});
   useEffect(() => {
-    generatedLiquidacionPdfRef.current = generatedLiquidacionPdfByKey;
-  }, [generatedLiquidacionPdfByKey]);
-  useEffect(() => {
-    return () => {
-      Object.values(generatedLiquidacionPdfRef.current).forEach((entry) => {
-        URL.revokeObjectURL(entry.url);
-      });
-    };
+    setGeneratedLiquidacionPdfByKey(readGeneratedPdfStore());
   }, []);
   const [previewComprobante, setPreviewComprobante] = useState<{
     key: string;
@@ -2138,35 +2222,17 @@ export function LiquidacionesMesTable({
   }, []);
 
   const handleRemoveLiquidacionDoc = useCallback((docKey: string) => {
-    setRemovedAutoPdfByKey((prev) => ({
-      ...prev,
-      [docKey]: true,
-    }));
     setGeneratedLiquidacionPdfByKey((prev) => {
-      const existing = prev[docKey];
-      if (!existing) return prev;
-      URL.revokeObjectURL(existing.url);
+      if (!prev[docKey]) return prev;
       const next = { ...prev };
       delete next[docKey];
+      writeGeneratedPdfStore(next);
       return next;
     });
   }, []);
 
   const openLiquidacionPdfPreview = useCallback(
     (g: InversorAgrupado) => {
-      const comprobanteKey = `${resumenMes.mes}::${g.key}`;
-      const saved = generatedLiquidacionPdfByKey[comprobanteKey];
-      if (saved) {
-        setPreviewPdf({
-          nombre: g.nombre,
-          periodo: resumenMes.mes,
-          fileName: saved.fileName,
-          url: saved.url,
-          isManagedUrl: true,
-        });
-        return;
-      }
-
       const { blob, fileName } = buildLiquidacionPdf({
         desarrolloNombre: desarrolloActual.nombre,
         fideicomiso: desarrolloActual.fideicomiso,
@@ -2184,6 +2250,9 @@ export function LiquidacionesMesTable({
         mailType: g.estadoPago === "Pagado" ? "cobro" : "liquidacion",
         gastosExtraItems: gastosExtraItemsMes,
         pendienteCobrarMes,
+        comentarioAdicional:
+          getEffectiveComentario(g.inversorIds, g.comentarioAdicional) ||
+          undefined,
       });
       const url = URL.createObjectURL(blob);
       setPreviewPdf({
@@ -2200,7 +2269,7 @@ export function LiquidacionesMesTable({
       desarrolloActual.nombre,
       desarrolloActual.ubicacion,
       gastosExtraItemsMes,
-      generatedLiquidacionPdfByKey,
+      getEffectiveComentario,
       pendienteCobrarMes,
       resumenMes,
     ],
@@ -2280,6 +2349,7 @@ export function LiquidacionesMesTable({
           mailEnviado: Boolean(inv.mailEnviado),
           fechaMailEnviado: inv.fechaMailEnviado ?? null,
           preferenciaNotificacion: inv.preferenciaNotificacion ?? "ambos",
+          comentarioAdicional: inv.comentarioAdicional ?? null,
         };
         gruposMap.set(key, grupo);
         result.push(grupo);
@@ -2314,6 +2384,9 @@ export function LiquidacionesMesTable({
           existing.mailEnviado && Boolean(inv.mailEnviado);
         if (!existing.fechaMailEnviado && inv.fechaMailEnviado) {
           existing.fechaMailEnviado = inv.fechaMailEnviado;
+        }
+        if (!existing.comentarioAdicional && inv.comentarioAdicional?.trim()) {
+          existing.comentarioAdicional = inv.comentarioAdicional;
         }
       }
     }
@@ -2411,6 +2484,7 @@ export function LiquidacionesMesTable({
               inversorId: string;
               whatsappEnviado: boolean;
               fechaWhatsappEnviado: string | null;
+              comentarioAdicional?: string | null;
             }>;
           };
           if (pagosData.ok && Array.isArray(pagosData.pagos)) {
@@ -2420,6 +2494,16 @@ export function LiquidacionesMesTable({
                 if (p.whatsappEnviado && p.fechaWhatsappEnviado) {
                   const gKey = inversorIdToGrupoKey.get(p.inversorId) ?? p.inversorId;
                   next[`${p.mes}::${gKey}`] = p.fechaWhatsappEnviado;
+                }
+              }
+              return next;
+            });
+            setSavedComentarios((prev) => {
+              const next = { ...prev };
+              for (const p of pagosData.pagos ?? []) {
+                if (p.comentarioAdicional !== undefined) {
+                  const key = `${desarrolloActual.id}::${p.mes}::${p.inversorId}`;
+                  next[key] = p.comentarioAdicional ?? null;
                 }
               }
               return next;
@@ -2461,7 +2545,9 @@ export function LiquidacionesMesTable({
         if (comprobanteFilter === "sin" && hasComprobante) return false;
       }
       if (pdfFilter !== "todos") {
-        const hasPdf = !removedAutoPdfByKey[comprobanteKey];
+        const hasPdf = Boolean(
+          generatedLiquidacionPdfByKey[getPdfPersistKey(g.key)],
+        );
         if (pdfFilter === "generado" && !hasPdf) return false;
         if (pdfFilter === "sin_generar" && hasPdf) return false;
       }
@@ -2484,7 +2570,8 @@ export function LiquidacionesMesTable({
     unidadesFilter,
     resumenMes.mes,
     comprobantesByKey,
-    removedAutoPdfByKey,
+    generatedLiquidacionPdfByKey,
+    getPdfPersistKey,
   ]);
 
   const sortedGrupos = useMemo(() => {
@@ -2513,8 +2600,12 @@ export function LiquidacionesMesTable({
           break;
         case "liquidacionPdf":
           cmp =
-            Number(!removedAutoPdfByKey[`${resumenMes.mes}::${a.key}`]) -
-            Number(!removedAutoPdfByKey[`${resumenMes.mes}::${b.key}`]);
+            Number(
+              Boolean(generatedLiquidacionPdfByKey[getPdfPersistKey(a.key)]),
+            ) -
+            Number(
+              Boolean(generatedLiquidacionPdfByKey[getPdfPersistKey(b.key)]),
+            );
           break;
         case "comprobante":
           cmp =
@@ -2530,7 +2621,8 @@ export function LiquidacionesMesTable({
   }, [
     comprobantesByKey,
     filteredGrupos,
-    removedAutoPdfByKey,
+    generatedLiquidacionPdfByKey,
+    getPdfPersistKey,
     resumenMes.mes,
     sortDir,
     sortKey,
@@ -2944,6 +3036,7 @@ export function LiquidacionesMesTable({
       mailType: activeMailType === "liquidacion" ? "liquidacion" : "cobro",
       gastosExtraItems: gastosExtraItemsMes,
       pendienteCobrarMes,
+      comentarioAdicional: mailAdditionalComment.trim() || undefined,
     });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -2958,6 +3051,7 @@ export function LiquidacionesMesTable({
     desarrolloActual.nombre,
     desarrolloActual.ubicacion,
     gastosExtraItemsMes,
+    mailAdditionalComment,
     mailModalTarget,
     pendienteCobrarMes,
     previewGrupo,
@@ -2970,15 +3064,16 @@ export function LiquidacionesMesTable({
       if (gruposTarget.length === 0) return;
 
       const generatedAt = new Date().toISOString();
-      const keysToRestore: string[] = [];
-      const newEntries: Record<
-        string,
-        { fileName: string; url: string; generatedAt: string }
-      > = {};
+      const newEntries: Record<string, GeneratedPdfEntry> = {};
+      let singlePreview: {
+        nombre: string;
+        periodo: string;
+        fileName: string;
+        url: string;
+      } | null = null;
 
-      gruposTarget.forEach((g) => {
-        const comprobanteKey = `${resumenMes.mes}::${g.key}`;
-        keysToRestore.push(comprobanteKey);
+      for (const g of gruposTarget) {
+        const pdfKey = getPdfPersistKey(g.key);
 
         const { blob, fileName } = buildLiquidacionPdf({
           desarrolloNombre: desarrolloActual.nombre,
@@ -2997,44 +3092,43 @@ export function LiquidacionesMesTable({
           mailType: g.estadoPago === "Pagado" ? "cobro" : "liquidacion",
           gastosExtraItems: gastosExtraItemsMes,
           pendienteCobrarMes,
+          comentarioAdicional:
+            getEffectiveComentario(g.inversorIds, g.comentarioAdicional) ||
+            undefined,
         });
 
-        const url = URL.createObjectURL(blob);
-        newEntries[comprobanteKey] = {
+        newEntries[pdfKey] = {
           fileName,
-          url,
           generatedAt,
         };
-      });
 
-      setRemovedAutoPdfByKey((prev) => {
-        let changed = false;
-        const next = { ...prev };
-        for (const key of keysToRestore) {
-          if (next[key]) {
-            delete next[key];
-            changed = true;
-          }
+        if (gruposTarget.length === 1) {
+          singlePreview = {
+            nombre: g.nombre,
+            periodo: resumenMes.mes,
+            fileName,
+            url: URL.createObjectURL(blob),
+          };
         }
-        return changed ? next : prev;
-      });
+      }
 
       setGeneratedLiquidacionPdfByKey((prev) => {
-        const next = { ...prev };
-        for (const [key, entry] of Object.entries(newEntries)) {
-          const existing = next[key];
-          if (existing) {
-            URL.revokeObjectURL(existing.url);
-          }
-          next[key] = entry;
-        }
+        const next = { ...prev, ...newEntries };
+        writeGeneratedPdfStore(next);
         return next;
       });
 
+      if (singlePreview) {
+        setPreviewPdf({
+          ...singlePreview,
+          isManagedUrl: false,
+        });
+      }
+
       showToast(
         gruposTarget.length === 1
-          ? `Comprobante PDF generado y guardado para ${gruposTarget[0].nombre}.`
-          : `Se generaron y guardaron ${gruposTarget.length} comprobantes PDF.`,
+          ? `Comprobante PDF generado para ${gruposTarget[0].nombre}.`
+          : `Se generaron ${gruposTarget.length} comprobantes PDF.`,
       );
     },
     [
@@ -3043,41 +3137,199 @@ export function LiquidacionesMesTable({
       desarrolloActual.nombre,
       desarrolloActual.ubicacion,
       gastosExtraItemsMes,
+      getEffectiveComentario,
+      getPdfPersistKey,
       pendienteCobrarMes,
       resumenMes,
       showToast,
     ],
   );
 
-  const handleConfirmMailModal = () => {
-    if (!mailModalTarget) return;
+  const handleConfirmMailModal = async () => {
+    if (!mailModalTarget || isSendingMail) return;
     const mailType: MailType = mailModalTarget.mailType ?? "liquidacion";
+    const targetGrupos =
+      mailModalTarget.type === "single"
+        ? [mailModalTarget.grupo]
+        : mailModalTarget.grupos;
+    const allInversorIds = Array.from(
+      new Set(targetGrupos.flatMap((g) => g.inversorIds)),
+    );
+    const trimmedComment = mailAdditionalComment.trim();
+    const normalizedComment = trimmedComment.length > 0 ? trimmedComment : null;
+    const emailSubject =
+      mailType === "comprobante"
+        ? `Comprobante de transferencia · Liquidación Pool ${resumenMes.label}`
+        : mailType === "cobro"
+          ? `Pago realizado · Liquidación Pool ${resumenMes.label}`
+          : `Liquidación Pool ${resumenMes.label}`;
     const pdfSuffix = attachPdf ? " con PDF adjunto" : "";
-    if (mailModalTarget.type === "single") {
-      const { grupo } = mailModalTarget;
-      onMarcarMailEnviado(resumenMes.mes, grupo.inversorIds);
+
+    setIsSendingMail(true);
+    setMailSendError(null);
+
+    try {
+      const saveRes = await fetch("/api/pagos", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          desarrolloId: desarrolloActual.id,
+          mes: resumenMes.mes,
+          inversorIds: allInversorIds,
+          comentarioAdicional: normalizedComment,
+        }),
+      });
+      const saveData = (await saveRes.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!saveRes.ok || !saveData?.ok) {
+        throw new Error(
+          saveData?.error ||
+            "No se pudo guardar el comentario adicional en la liquidación.",
+        );
+      }
+
+      setSavedComentarios((prev) => {
+        const next = { ...prev };
+        for (const id of allInversorIds) {
+          next[getComentarioKey(id)] = normalizedComment;
+        }
+        return next;
+      });
+
+      const resolvedMailType: "liquidacion" | "cobro" =
+        mailType === "liquidacion" ? "liquidacion" : "cobro";
+
+      for (const g of targetGrupos) {
+        const unidadesLabel = g.unidades.join(", ");
+        const { html, text } = buildLiquidacionEmail({
+          desarrolloNombre: desarrolloActual.nombre,
+          periodoLabel: resumenMes.label,
+          inversorNombre: g.nombre,
+          unidadesLabel,
+          porcentajeTotal: g.porcentajeTotal,
+          mailType: resolvedMailType,
+          ingresosCobrados: resumenMes.cobradoNeto,
+          comercializadoraPct: deducciones.comercializadoraMantenimiento,
+          deduccionComercializadora: resumenMes.deduccionComercializadora,
+          fiduciarioPct: deducciones.fiduciario,
+          deduccionFiduciario: resumenMes.deduccionFiduciario,
+          serviciosSegurosPct: deducciones.prestadoraServiciosSeguros,
+          deduccionServiciosSeguros: resumenMes.deduccionServiciosSeguros,
+          gastosFijos: resumenMes.gastosFijos,
+          gastosExtraTotal: resumenMes.gastosExtraordinariosUnicos,
+          gastosExtraItems: gastosExtraItemsMes,
+          netoDistribuible: resumenMes.totalDistribuible,
+          montoLiquidarTotal: g.montoLiquidarTotal,
+          pendienteCobrarMes,
+          estadoPago: g.estadoPago,
+          banco: g.banco,
+          cbu: g.cbu,
+          comentarioAdicional: trimmedComment || undefined,
+        });
+
+        let attachment:
+          | { fileName: string; contentBase64: string; contentType: string }
+          | undefined;
+        if (attachPdf) {
+          const { blob, fileName } = buildLiquidacionPdf({
+            desarrolloNombre: desarrolloActual.nombre,
+            fideicomiso: desarrolloActual.fideicomiso,
+            ubicacion: desarrolloActual.ubicacion,
+            resumen: resumenMes,
+            deducciones,
+            inversorNombre: g.nombre,
+            inversorEmail: g.email,
+            banco: g.banco,
+            cbu: g.cbu,
+            porcentajeTotal: g.porcentajeTotal,
+            unidadesLabel,
+            montoLiquidarTotal: g.montoLiquidarTotal,
+            estadoPago: g.estadoPago,
+            mailType: resolvedMailType,
+            gastosExtraItems: gastosExtraItemsMes,
+            pendienteCobrarMes,
+            comentarioAdicional: trimmedComment || undefined,
+          });
+          const arrayBuffer = await blob.arrayBuffer();
+          const bytes = new Uint8Array(arrayBuffer);
+          let binary = "";
+          for (let i = 0; i < bytes.byteLength; i++) {
+            binary += String.fromCharCode(bytes[i]);
+          }
+          attachment = {
+            fileName,
+            contentBase64: btoa(binary),
+            contentType: "application/pdf",
+          };
+        }
+
+        const mailRes = await fetch("/api/mail/send", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            to: g.email,
+            subject: emailSubject,
+            html,
+            text,
+            ...(attachment ? { attachment } : {}),
+          }),
+        });
+        const mailData = (await mailRes.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+        } | null;
+        if (!mailRes.ok || !mailData?.ok) {
+          throw new Error(
+            mailData?.error || `No se pudo enviar el correo a ${g.nombre}.`,
+          );
+        }
+
+        if (attachPdf && attachment) {
+          const pdfKey = getPdfPersistKey(g.key);
+          const entry: GeneratedPdfEntry = {
+            fileName: attachment.fileName,
+            generatedAt: new Date().toISOString(),
+          };
+          setGeneratedLiquidacionPdfByKey((prev) => {
+            const next = { ...prev, [pdfKey]: entry };
+            writeGeneratedPdfStore(next);
+            return next;
+          });
+        }
+      }
+
+      onMarcarMailEnviado(resumenMes.mes, allInversorIds);
       clearSelection();
       closeMailModal();
-      showToast(
-        mailType === "comprobante"
-          ? `Comprobante de transferencia enviado a ${grupo.nombre}${pdfSuffix}`
-          : mailType === "cobro"
-            ? `Confirmación de pago enviada a ${grupo.nombre}${pdfSuffix}`
-            : `Notificación de liquidación enviada a ${grupo.nombre}${pdfSuffix}`,
-      );
-    } else {
-      const { grupos } = mailModalTarget;
-      const ids = grupos.flatMap((g) => g.inversorIds);
-      onMarcarMailEnviado(resumenMes.mes, ids);
-      clearSelection();
-      closeMailModal();
-      showToast(
-        mailType === "comprobante"
-          ? `Comprobante enviado a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
-          : mailType === "cobro"
-            ? `Confirmación de pago enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
-            : `Liquidación enviada a ${grupos.length} ${grupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`,
-      );
+      if (mailModalTarget.type === "single") {
+        const { grupo } = mailModalTarget;
+        showToast(
+          mailType === "comprobante"
+            ? `Comprobante de transferencia enviado a ${grupo.nombre}${pdfSuffix}`
+            : mailType === "cobro"
+              ? `Confirmación de pago enviada a ${grupo.nombre}${pdfSuffix}`
+              : `Notificación de liquidación enviada a ${grupo.nombre}${pdfSuffix}`,
+        );
+      } else {
+        showToast(
+          mailType === "comprobante"
+            ? `Comprobante enviado a ${targetGrupos.length} ${targetGrupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
+            : mailType === "cobro"
+              ? `Confirmación de pago enviada a ${targetGrupos.length} ${targetGrupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`
+              : `Liquidación enviada a ${targetGrupos.length} ${targetGrupos.length === 1 ? "inversor" : "inversores"}${pdfSuffix}`,
+        );
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "No se pudo completar el envío.";
+      setMailSendError(message);
+      showToast(message);
+    } finally {
+      setIsSendingMail(false);
     }
   };
 
@@ -3488,8 +3740,10 @@ export function LiquidacionesMesTable({
                               </td>
                             );
                           case "liquidacionPdf": {
-                            const isAutoLiquidacionRemoved = Boolean(
-                              removedAutoPdfByKey[comprobanteKey],
+                            const hasGeneratedPdf = Boolean(
+                              generatedLiquidacionPdfByKey[
+                                getPdfPersistKey(g.key)
+                              ],
                             );
                             return (
                               <td
@@ -3498,7 +3752,7 @@ export function LiquidacionesMesTable({
                                 className="px-4 py-3 whitespace-nowrap"
                               >
                                 <div className="flex items-center justify-start">
-                                  {isAutoLiquidacionRemoved ? (
+                                  {!hasGeneratedPdf ? (
                                     <button
                                       type="button"
                                       onClick={(e) => {
@@ -4167,11 +4421,42 @@ export function LiquidacionesMesTable({
                   <span>Adjuntar PDF de liquidación</span>
                 </label>
 
+                <div className="mt-3.5 space-y-1.5">
+                  <label
+                    htmlFor="mail-confirm-comentario"
+                    className="block text-xs font-medium text-[#344054]"
+                  >
+                    Comentario adicional (opcional)
+                  </label>
+                  <textarea
+                    id="mail-confirm-comentario"
+                    rows={3}
+                    value={mailAdditionalComment}
+                    onChange={(e) => setMailAdditionalComment(e.target.value)}
+                    placeholder="Escribí una nota opcional para esta liquidación..."
+                    className="w-full resize-y rounded-lg border border-[#e4e7ec] bg-white px-3 py-2 text-xs leading-relaxed text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+                  />
+                  <p className="text-[11px] leading-relaxed text-[#667085]">
+                    Se guarda en la liquidación y se incluye en el correo y en
+                    el PDF adjunto.
+                  </p>
+                </div>
+
+                {mailSendError && (
+                  <p
+                    role="alert"
+                    className="mt-3 rounded-lg border border-[#fecdca] bg-[#fef3f2] px-3 py-2 text-xs text-[#b42318]"
+                  >
+                    {mailSendError}
+                  </p>
+                )}
+
                 <div className="mt-5 flex items-center justify-between gap-3 border-t border-[#e4e7ec] pt-4">
                   <button
                     type="button"
                     onClick={() => setShowMailFullPreview(true)}
-                    className="text-xs font-medium text-[#667085] underline-offset-2 transition-colors hover:text-[#101828] hover:underline"
+                    disabled={isSendingMail}
+                    className="text-xs font-medium text-[#667085] underline-offset-2 transition-colors hover:text-[#101828] hover:underline disabled:opacity-50"
                   >
                     Ver vista previa
                   </button>
@@ -4179,6 +4464,7 @@ export function LiquidacionesMesTable({
                     <ActionButton
                       variant="outline"
                       size="sm"
+                      disabled={isSendingMail}
                       onClick={closeMailModal}
                     >
                       Cancelar
@@ -4186,12 +4472,15 @@ export function LiquidacionesMesTable({
                     <ActionButton
                       variant="primary"
                       size="sm"
+                      disabled={isSendingMail}
                       icon={<Send className="h-3.5 w-3.5" />}
-                      onClick={handleConfirmMailModal}
+                      onClick={() => void handleConfirmMailModal()}
                     >
-                      {targetGrupos.length > 1
-                        ? `Enviar a ${targetGrupos.length}`
-                        : "Enviar"}
+                      {isSendingMail
+                        ? "Enviando..."
+                        : targetGrupos.length > 1
+                          ? `Enviar a ${targetGrupos.length}`
+                          : "Enviar"}
                     </ActionButton>
                   </div>
                 </div>
@@ -4263,7 +4552,7 @@ export function LiquidacionesMesTable({
                     </label>
                   </div>
 
-                  <div className="max-h-[380px] space-y-1 overflow-y-auto rounded-xl border border-[#e4e7ec] bg-white p-1.5">
+                  <div className="max-h-[260px] space-y-1 overflow-y-auto rounded-xl border border-[#e4e7ec] bg-white p-1.5">
                     {targetGrupos.map((g) => {
                       const isSelected = g.key === previewGrupo.key;
                       return (
@@ -4286,6 +4575,27 @@ export function LiquidacionesMesTable({
                         </button>
                       );
                     })}
+                  </div>
+
+                  <div className="mt-1 space-y-1.5">
+                    <label
+                      htmlFor="mail-preview-comentario"
+                      className="block text-xs font-medium text-[#344054]"
+                    >
+                      Comentario adicional (opcional)
+                    </label>
+                    <textarea
+                      id="mail-preview-comentario"
+                      rows={3}
+                      value={mailAdditionalComment}
+                      onChange={(e) => setMailAdditionalComment(e.target.value)}
+                      placeholder="Escribí una nota opcional para esta liquidación..."
+                      className="w-full resize-y rounded-lg border border-[#e4e7ec] bg-white px-3 py-2 text-xs leading-relaxed text-[#101828] placeholder:text-[#98a2b3] focus:border-[#465fff] focus:outline-none"
+                    />
+                    <p className="text-[11px] leading-relaxed text-[#667085]">
+                      Se guarda en la liquidación y se incluye en el correo y en
+                      el PDF adjunto.
+                    </p>
                   </div>
                 </div>
 
@@ -4504,6 +4814,17 @@ export function LiquidacionesMesTable({
                               </span>
                             </div>
                           </>
+                        )}
+
+                        {mailAdditionalComment.trim() && (
+                          <div className="border-t border-[#e4e7ec] pt-3">
+                            <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#667085]">
+                              Comentario adicional
+                            </p>
+                            <p className="whitespace-pre-line text-xs leading-relaxed text-[#344054]">
+                              {mailAdditionalComment.trim()}
+                            </p>
+                          </div>
                         )}
 
                         <div className="border-t border-[#e4e7ec] pt-3 text-[11px] text-[#667085]">
@@ -4757,26 +5078,39 @@ export function LiquidacionesMesTable({
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#e4e7ec] bg-[#f9fafb] px-5 py-3">
-                <ActionButton
-                  variant="outline"
-                  size="sm"
-                  onClick={closeMailModal}
-                >
-                  Cancelar
-                </ActionButton>
-                <ActionButton
-                  variant="primary"
-                  size="sm"
-                  icon={<Send className="h-3.5 w-3.5" />}
-                  onClick={handleConfirmMailModal}
-                >
-                  {mailModalTarget.type === "single"
-                    ? mailModalTarget.grupo.mailEnviado
-                      ? "Reenviar aviso"
-                      : "Enviar notificacion"
-                    : `Enviar a ${mailModalTarget.grupos.length}`}
-                </ActionButton>
+              <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#e4e7ec] bg-[#f9fafb] px-5 py-3">
+                <div className="min-w-0 flex-1">
+                  {mailSendError && (
+                    <p role="alert" className="truncate text-xs text-[#b42318]">
+                      {mailSendError}
+                    </p>
+                  )}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <ActionButton
+                    variant="outline"
+                    size="sm"
+                    disabled={isSendingMail}
+                    onClick={closeMailModal}
+                  >
+                    Cancelar
+                  </ActionButton>
+                  <ActionButton
+                    variant="primary"
+                    size="sm"
+                    disabled={isSendingMail}
+                    icon={<Send className="h-3.5 w-3.5" />}
+                    onClick={() => void handleConfirmMailModal()}
+                  >
+                    {isSendingMail
+                      ? "Enviando..."
+                      : mailModalTarget.type === "single"
+                        ? mailModalTarget.grupo.mailEnviado
+                          ? "Reenviar aviso"
+                          : "Enviar notificacion"
+                        : `Enviar a ${mailModalTarget.grupos.length}`}
+                  </ActionButton>
+                </div>
               </div>
             </div>
           </div>
@@ -5088,7 +5422,9 @@ export function LiquidacionesMesTable({
                   } else if (
                     docConfirmTooltip.action === "remove_liquidacion"
                   ) {
-                    handleRemoveLiquidacionDoc(docConfirmTooltip.key);
+                    handleRemoveLiquidacionDoc(
+                      getPdfPersistKey(docConfirmTooltip.grupo.key),
+                    );
                   } else if (docConfirmTooltip.action === "send_whatsapp") {
                     const now = new Date();
                     const dd = String(now.getDate()).padStart(2, "0");

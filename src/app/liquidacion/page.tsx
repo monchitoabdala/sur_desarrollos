@@ -28,8 +28,18 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { useSurData } from "@/context/SurDataContext";
+import {
+  calcularMontoGastoMes,
+  gastoAplicaEnMes,
+  getAlicuotaKey,
+  useSurData,
+} from "@/context/SurDataContext";
 import { EstadoPagoInversor, InversorLiquidacion } from "@/data/sur-mock";
+import {
+  buildLiquidacionPdf,
+  type GastoExtraPdfItem,
+} from "@/lib/generateLiquidacionPdf";
+import { buildLiquidacionEmail } from "@/lib/buildLiquidacionEmail";
 import {
   computeEffectivePoolPct,
   computeTotalSubscribedUnits,
@@ -2188,6 +2198,7 @@ export default function LiquidacionPage() {
     selectedMes,
     resumenMes,
     deducciones,
+    gastosExtra,
     inversoresLiquidacion,
     agregarInversor,
     actualizarInversor,
@@ -2236,11 +2247,51 @@ export default function LiquidacionPage() {
   // Modal Notificacion Rapida
   const [quickNotifyState, setQuickNotifyState] = useState<{
     channel: "mail" | "whatsapp";
+    rows: GroupedInversorLiquidacion[];
     recipients: QuickNotifyRecipient[];
     contextLabel?: string;
     defaultSubject: string;
     defaultMessage: string;
+    defaultAdditionalComment: string;
   } | null>(null);
+  const [savedComentarios, setSavedComentarios] = useState<
+    Record<string, string | null>
+  >({});
+
+  const getComentarioKey = useCallback(
+    (inversorId: string) =>
+      `${desarrolloActual.id}::${selectedMes}::${inversorId}`,
+    [desarrolloActual.id, selectedMes],
+  );
+
+  const getEffectiveComentario = useCallback(
+    (inversorIds: string[], fallback?: string | null): string => {
+      for (const id of inversorIds) {
+        const key = getComentarioKey(id);
+        if (key in savedComentarios) {
+          return savedComentarios[key] ?? "";
+        }
+      }
+      return fallback?.trim() ?? "";
+    },
+    [getComentarioKey, savedComentarios],
+  );
+
+  const gastosExtraItemsMes = useMemo<GastoExtraPdfItem[]>(() => {
+    return gastosExtra
+      .filter(
+        (g) =>
+          gastoAplicaEnMes(g, resumenMes.mes) &&
+          getAlicuotaKey(g) === null &&
+          (g.frecuencia ?? "Unico") === "Unico",
+      )
+      .map((g) => ({
+        concepto: g.concepto,
+        categoria: g.categoria,
+        depto: g.depto,
+        monto: calcularMontoGastoMes(g, resumenMes.cobradoNeto),
+      }));
+  }, [gastosExtra, resumenMes.cobradoNeto, resumenMes.mes]);
 
   // Inline Nuevo / Editar Inversor
   const DRAFT_INVERSOR_ID = "__draft_inversor__";
@@ -2332,6 +2383,10 @@ export default function LiquidacionPage() {
         ? entries.find((e) => e.codigoTxn)
         : undefined;
 
+      const existingComment =
+        entries.find((e) => e.comentarioAdicional?.trim())
+          ?.comentarioAdicional ?? null;
+
       result.push({
         ...primary,
         porcentaje: totalPorcentaje,
@@ -2340,6 +2395,7 @@ export default function LiquidacionPage() {
         estadoPago,
         codigoTxn: allPagado ? (paidWithTxn?.codigoTxn ?? null) : null,
         fechaPago: allPagado ? (paidWithTxn?.fechaPago ?? null) : null,
+        comentarioAdicional: existingComment,
         inversorIds,
         entries,
         unidades,
@@ -2917,19 +2973,160 @@ export default function LiquidacionPage() {
       }));
       const isSingle = rows.length === 1;
       const singleName = isSingle ? rows[0].nombre : "";
+      const defaultAdditionalComment = isSingle
+        ? getEffectiveComentario(
+            rows[0].inversorIds,
+            rows[0].comentarioAdicional,
+          )
+        : "";
       const defaultSubject = `Liquidación ${resumenMes.label} · ${desarrolloActual.nombreCorto}`;
       const defaultMessage = isSingle
         ? `Hola ${singleName}, te compartimos el detalle de tu liquidación de ${resumenMes.label} para ${desarrolloActual.nombreCorto}. Cualquier consulta quedamos a disposición.`
         : `Hola, les compartimos el detalle de la liquidación de ${resumenMes.label} para ${desarrolloActual.nombreCorto}. Cualquier consulta quedamos a disposición.`;
       setQuickNotifyState({
         channel,
+        rows,
         recipients,
         contextLabel: `${desarrolloActual.nombreCorto} · ${resumenMes.label}`,
         defaultSubject,
         defaultMessage,
+        defaultAdditionalComment,
       });
     },
-    [desarrolloActual.nombreCorto, resumenMes.label],
+    [desarrolloActual.nombreCorto, getEffectiveComentario, resumenMes.label],
+  );
+
+  const handleSaveAdditionalComment = useCallback(
+    async (comment: string) => {
+      if (!quickNotifyState || quickNotifyState.rows.length === 0) return;
+      const inversorIds = Array.from(
+        new Set(quickNotifyState.rows.flatMap((row) => row.inversorIds)),
+      );
+      if (inversorIds.length === 0) return;
+      const normalized = comment.trim() || null;
+
+      const response = await fetch("/api/pagos", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          desarrolloId: desarrolloActual.id,
+          mes: selectedMes,
+          inversorIds,
+          comentarioAdicional: normalized,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        error?: string;
+      } | null;
+      if (!response.ok || data?.ok === false) {
+        throw new Error(
+          data?.error || "No se pudo guardar el comentario adicional.",
+        );
+      }
+
+      setSavedComentarios((prev) => {
+        const next = { ...prev };
+        for (const id of inversorIds) {
+          next[getComentarioKey(id)] = normalized;
+        }
+        return next;
+      });
+    },
+    [desarrolloActual.id, getComentarioKey, quickNotifyState, selectedMes],
+  );
+
+  const handleBuildLiquidacionMailPayload = useCallback(
+    async ({
+      additionalComment,
+      recipient,
+    }: {
+      subject: string;
+      message: string;
+      additionalComment: string;
+      recipient: QuickNotifyRecipient;
+    }) => {
+      const row = quickNotifyState?.rows.find((r) => r.id === recipient.id);
+      if (!row) return null;
+
+      const mailType: "liquidacion" | "cobro" =
+        row.estadoPago === "Pagado" ? "cobro" : "liquidacion";
+      const unidadesLabel = row.unidades.join(", ") || row.unidad;
+      const trimmedComment = additionalComment.trim() || undefined;
+
+      const { html, text } = buildLiquidacionEmail({
+        desarrolloNombre: desarrolloActual.nombre,
+        periodoLabel: resumenMes.label,
+        inversorNombre: row.nombre,
+        unidadesLabel,
+        porcentajeTotal: row.porcentaje,
+        mailType,
+        ingresosCobrados: resumenMes.cobradoNeto,
+        comercializadoraPct: deducciones.comercializadoraMantenimiento,
+        deduccionComercializadora: resumenMes.deduccionComercializadora,
+        fiduciarioPct: deducciones.fiduciario,
+        deduccionFiduciario: resumenMes.deduccionFiduciario,
+        serviciosSegurosPct: deducciones.prestadoraServiciosSeguros,
+        deduccionServiciosSeguros: resumenMes.deduccionServiciosSeguros,
+        gastosFijos: resumenMes.gastosFijos,
+        gastosExtraTotal: resumenMes.gastosExtraordinariosUnicos,
+        gastosExtraItems: gastosExtraItemsMes,
+        netoDistribuible: resumenMes.totalDistribuible,
+        montoLiquidarTotal: row.montoLiquidar,
+        pendienteCobrarMes: resumenMes.pendienteCobrar,
+        estadoPago: row.estadoPago,
+        banco: row.banco,
+        cbu: row.cbu,
+        comentarioAdicional: trimmedComment,
+      });
+
+      const { blob, fileName } = buildLiquidacionPdf({
+        desarrolloNombre: desarrolloActual.nombre,
+        fideicomiso: desarrolloActual.fideicomiso,
+        ubicacion: desarrolloActual.ubicacion,
+        resumen: resumenMes,
+        deducciones,
+        inversorNombre: row.nombre,
+        inversorEmail: row.email,
+        banco: row.banco,
+        cbu: row.cbu,
+        porcentajeTotal: row.porcentaje,
+        unidadesLabel,
+        montoLiquidarTotal: row.montoLiquidar,
+        estadoPago: row.estadoPago,
+        mailType,
+        gastosExtraItems: gastosExtraItemsMes,
+        pendienteCobrarMes: resumenMes.pendienteCobrar,
+        comentarioAdicional: trimmedComment,
+      });
+
+      const arrayBuffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(arrayBuffer);
+      let binary = "";
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const contentBase64 = btoa(binary);
+
+      return {
+        html,
+        text,
+        attachment: {
+          fileName,
+          contentBase64,
+          contentType: "application/pdf",
+        },
+      };
+    },
+    [
+      deducciones,
+      desarrolloActual.fideicomiso,
+      desarrolloActual.nombre,
+      desarrolloActual.ubicacion,
+      gastosExtraItemsMes,
+      quickNotifyState,
+      resumenMes,
+    ],
   );
 
   const columns: DataTableColumn<GroupedInversorLiquidacion>[] = [
@@ -3562,8 +3759,18 @@ export default function LiquidacionPage() {
                 estadoPago: comprobanteTarget.estadoPago,
                 codigoTxn: comprobanteTarget.codigoTxn,
                 fechaPago: comprobanteTarget.fechaPago,
+                comentarioAdicional:
+                  getEffectiveComentario(
+                    comprobanteTarget.inversorIds,
+                    comprobanteTarget.comentarioAdicional,
+                  ) || null,
               }
-            : { estadoPago: "Pendiente", codigoTxn: null, fechaPago: null }
+            : {
+                estadoPago: "Pendiente",
+                codigoTxn: null,
+                fechaPago: null,
+                comentarioAdicional: null,
+              }
         }
         montoLiquidar={comprobanteTarget?.montoLiquidar ?? 0}
       />
@@ -3576,6 +3783,12 @@ export default function LiquidacionPage() {
         contextLabel={quickNotifyState?.contextLabel}
         defaultSubject={quickNotifyState?.defaultSubject}
         defaultMessage={quickNotifyState?.defaultMessage}
+        showAdditionalComment={true}
+        defaultAdditionalComment={
+          quickNotifyState?.defaultAdditionalComment ?? ""
+        }
+        onAdditionalCommentSubmit={handleSaveAdditionalComment}
+        buildMailPayload={handleBuildLiquidacionMailPayload}
         onClose={() => setQuickNotifyState(null)}
         onSent={(summary) => {
           showToast(summary);

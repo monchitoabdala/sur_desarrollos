@@ -612,6 +612,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
             fechaPago: string | null;
             mailEnviado: boolean;
             fechaMailEnviado: string | null;
+            comentarioAdicional?: string | null;
           }>;
           usuarios?: UsuarioSistema[];
         };
@@ -702,6 +703,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
               fechaPago: row.fechaPago,
               mailEnviado: Boolean(row.mailEnviado),
               fechaMailEnviado: row.fechaMailEnviado ?? null,
+              comentarioAdicional: row.comentarioAdicional ?? null,
             };
             devMap[row.mes] = mesMap;
             nextPagos[row.desarrolloId] = devMap;
@@ -932,6 +934,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
         fechaPago: pago.fechaPago,
         mailEnviado: Boolean(pago.mailEnviado),
         fechaMailEnviado: pago.fechaMailEnviado ?? null,
+        comentarioAdicional: pago.comentarioAdicional ?? null,
         montoLiquidar: Math.round(
           Math.max(0, resumenMes.totalDistribuible) * (exactPct / 100),
         ),
@@ -1689,6 +1692,9 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
             estadoPago: "Pagado",
             codigoTxn: generatedTxn,
             fechaPago: today,
+            comentarioAdicional:
+              prev[selectedDesarrollo]?.[mes]?.[inversorId]
+                ?.comentarioAdicional ?? null,
           },
         },
       },
@@ -1722,11 +1728,13 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
                 currentPago?.codigoTxn ??
                 `TXN-${Math.floor(90000 + Math.random() * 9999)}`,
               fechaPago: currentPago?.fechaPago ?? today,
+              comentarioAdicional: currentPago?.comentarioAdicional ?? null,
             }
           : {
               estadoPago: "Pendiente",
               codigoTxn: null,
               fechaPago: null,
+              comentarioAdicional: currentPago?.comentarioAdicional ?? null,
             };
 
       return {
@@ -1771,6 +1779,7 @@ export function SurDataProvider({ children }: { children: React.ReactNode }) {
           fechaPago: existing?.fechaPago ?? null,
           mailEnviado: true,
           fechaMailEnviado: existing?.fechaMailEnviado ?? today,
+          comentarioAdicional: existing?.comentarioAdicional ?? null,
         };
       }
 

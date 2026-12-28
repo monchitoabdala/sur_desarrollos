@@ -361,6 +361,18 @@ export function ComprobanteModal({
               </div>
             </div>
 
+            {/* Comentario adicional */}
+            {pago.comentarioAdicional?.trim() && (
+              <div className="rounded-lg border border-[#e4e7ec] bg-white px-4 py-3 text-xs text-[#344054]">
+                <p className="mb-1 text-[11px] font-semibold tracking-wide text-[#667085] uppercase">
+                  Comentario adicional
+                </p>
+                <p className="whitespace-pre-line leading-relaxed">
+                  {pago.comentarioAdicional.trim()}
+                </p>
+              </div>
+            )}
+
             {/* Nota Cuentas por Cobrar */}
             <div className="rounded-lg border border-[#e4e7ec] bg-[#f9fafb] px-4 py-3 text-xs text-[#667085]">
               <span className="font-semibold text-[#344054]">
