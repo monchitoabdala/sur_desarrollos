@@ -540,7 +540,7 @@ export function IngresosDonutChart({
   const deduccionesSubtotalPct =
     activeBaseAmount > 0
       ? (deduccionesSubtotalLive / activeBaseAmount) * 100
-      : 0;
+      : effectiveComPct + effectiveFidPct + effectiveServPct;
 
   const rawPctEgresos: Array<Omit<EgresoPctItem, "percent">> = [
     {
@@ -566,10 +566,21 @@ export function IngresosDonutChart({
     },
   ];
 
-  const pctEgresos: EgresoPctItem[] = rawPctEgresos.map((item) => ({
-    ...item,
-    percent: activeBaseAmount > 0 ? (item.amount / activeBaseAmount) * 100 : 0,
-  }));
+  const pctEgresos: EgresoPctItem[] = rawPctEgresos.map((item) => {
+    const fallbackPct =
+      item.key === "comercializadora"
+        ? effectiveComPct
+        : item.key === "fiduciario"
+          ? effectiveFidPct
+          : effectiveServPct;
+    return {
+      ...item,
+      percent:
+        activeBaseAmount > 0
+          ? (item.amount / activeBaseAmount) * 100
+          : fallbackPct,
+    };
+  });
 
   const extraordinariosPercent =
     activeBaseAmount > 0 ? (extraordinariosDisplay / activeBaseAmount) * 100 : 0;
@@ -998,9 +1009,9 @@ export function IngresosDonutChart({
       mes: resumen.mes,
       facturadoTotal: 0,
       cobradoNeto: 0,
-      comercializadoraPct: 0,
-      fiduciarioPct: 0,
-      serviciosPct: 0,
+      comercializadoraPct: deducciones.comercializadoraMantenimiento,
+      fiduciarioPct: deducciones.fiduciario,
+      serviciosPct: deducciones.prestadoraServiciosSeguros,
       gastosExtraordinarios: 0,
     });
   };

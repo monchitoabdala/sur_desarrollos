@@ -17,6 +17,7 @@ type Rango = "3m" | "6m" | "12m" | "all" | "custom" | `year-${string}`;
 const DEFAULT_W = 1000;
 const H = 310;
 const PAD = { top: 22, right: 20, bottom: 24, left: 16 };
+const MIN_RESIZE_MONTHS = 3;
 const C1 = "#465fff";
 const C3 = "#667085";
 const C_NETO_POS = "#12b76a";
@@ -126,6 +127,17 @@ export function TendenciaAreaChart({
   };
   const [tooltipMes, setTooltipMes] = React.useState<string | null>(null);
   const [isDragging, setIsDragging] = React.useState(false);
+  const [resizingEdge, setResizingEdge] = React.useState<"left" | "right" | null>(
+    null,
+  );
+  const resizeStateRef = React.useRef<{
+    edge: "left" | "right";
+    startX: number;
+    selIdx: number;
+    initialHalfSpan: number;
+    lastHalfSpan: number;
+    stepPx: number;
+  } | null>(null);
   const dragStartXRef = React.useRef<number | null>(null);
   const didDragRef = React.useRef<boolean>(false);
   const chartContainerRef = React.useRef<HTMLDivElement>(null);
@@ -451,7 +463,7 @@ export function TendenciaAreaChart({
   const dragStartSelIdxRef = React.useRef<number>(0);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!canPan || e.button !== 0) return;
+    if (!canPan || e.button !== 0 || resizeStateRef.current) return;
     dragStartXRef.current = e.clientX;
     const selIdx = resumenHistorico.findIndex((r) => r.mes === selectedMes);
     dragStartSelIdxRef.current = selIdx >= 0 ? selIdx : 0;
@@ -459,7 +471,7 @@ export function TendenciaAreaChart({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartXRef.current === null) return;
+    if (resizeStateRef.current || dragStartXRef.current === null) return;
     const dx = e.clientX - dragStartXRef.current;
     if (!didDragRef.current) {
       if (Math.abs(dx) <= 5) return;
@@ -485,9 +497,102 @@ export function TendenciaAreaChart({
   };
 
   const endDrag = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragStartXRef.current === null) return;
+    if (resizeStateRef.current || dragStartXRef.current === null) return;
     dragStartXRef.current = null;
     setIsDragging(false);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+  };
+
+  const handleResizePointerDown = (
+    edge: "left" | "right",
+    e: React.PointerEvent<HTMLDivElement>,
+  ) => {
+    if (
+      e.button !== 0 ||
+      resumenHistorico.length <= MIN_RESIZE_MONTHS ||
+      data.length === 0
+    ) {
+      return;
+    }
+    e.stopPropagation();
+    e.preventDefault();
+    const fromIdx = resumenHistorico.findIndex((r) => r.mes === data[0].mes);
+    const toIdx = resumenHistorico.findIndex(
+      (r) => r.mes === data[data.length - 1].mes,
+    );
+    if (fromIdx < 0 || toIdx < 0) return;
+    const foundSel = resumenHistorico.findIndex((r) => r.mes === selectedMes);
+    const selIdx =
+      foundSel >= 0 ? foundSel : Math.floor((fromIdx + toIdx) / 2);
+    const initialHalfSpan = Math.max(1, Math.floor((toIdx - fromIdx) / 2));
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const stepPx = Math.max(
+      36,
+      Math.min(72, chartWidth / Math.max(data.length, 4)),
+    );
+    resizeStateRef.current = {
+      edge,
+      startX: e.clientX,
+      selIdx,
+      initialHalfSpan,
+      lastHalfSpan: initialHalfSpan,
+      stepPx,
+    };
+    setResizingEdge(edge);
+    setHover(null);
+    setTooltipMes(null);
+    dragStartXRef.current = null;
+    didDragRef.current = false;
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const state = resizeStateRef.current;
+    if (!state) return;
+    e.stopPropagation();
+    const dx = e.clientX - state.startX;
+    const directedDx = state.edge === "right" ? dx : -dx;
+    const deltaSteps = Math.round(directedDx / state.stepPx);
+    const total = resumenHistorico.length;
+    const minHalfSpan = Math.max(1, Math.floor((MIN_RESIZE_MONTHS - 1) / 2));
+    const maxSymmetricSpan =
+      state.selIdx === 0 || state.selIdx === total - 1
+        ? Math.max(minHalfSpan, Math.floor((total - 1) / 2))
+        : Math.max(minHalfSpan, Math.min(state.selIdx, total - 1 - state.selIdx));
+
+    const nextHalfSpan = Math.max(
+      minHalfSpan,
+      Math.min(maxSymmetricSpan, state.initialHalfSpan + deltaSteps),
+    );
+
+    if (nextHalfSpan !== state.lastHalfSpan) {
+      state.lastHalfSpan = nextHalfSpan;
+      let nextFrom: number;
+      let nextTo: number;
+      if (state.selIdx === 0) {
+        nextFrom = 0;
+        nextTo = Math.min(total - 1, nextHalfSpan * 2);
+      } else if (state.selIdx === total - 1) {
+        nextTo = total - 1;
+        nextFrom = Math.max(0, total - 1 - nextHalfSpan * 2);
+      } else {
+        nextFrom = Math.max(0, state.selIdx - nextHalfSpan);
+        nextTo = Math.min(total - 1, state.selIdx + nextHalfSpan);
+      }
+      setRango("custom");
+      setCustomFrom(resumenHistorico[nextFrom].mes);
+      setCustomTo(resumenHistorico[nextTo].mes);
+      setHover(null);
+      setTooltipMes(null);
+    }
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeStateRef.current) return;
+    e.stopPropagation();
+    resizeStateRef.current = null;
+    setResizingEdge(null);
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
@@ -922,7 +1027,15 @@ export function TendenciaAreaChart({
               : embedded
                 ? "w-full flex-1 min-h-[280px]"
                 : "h-[310px] w-full"
-          } ${canPan ? (isDragging ? "cursor-grabbing" : "cursor-grab") : ""}`}
+          } ${
+            resizingEdge
+              ? "cursor-ew-resize"
+              : canPan
+                ? isDragging
+                  ? "cursor-grabbing"
+                  : "cursor-grab"
+                : ""
+          }`}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={endDrag}
@@ -1266,6 +1379,60 @@ export function TendenciaAreaChart({
               );
             })}
           </svg>
+
+          {resumenHistorico.length > MIN_RESIZE_MONTHS && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Arrastrar para ajustar mes inicial"
+                title="Arrastrar para ajustar mes inicial"
+                style={{ top: PAD.top, bottom: PAD.bottom }}
+                onPointerDown={(e) => handleResizePointerDown("left", e)}
+                onPointerMove={handleResizePointerMove}
+                onPointerUp={handleResizePointerUp}
+                onPointerCancel={handleResizePointerUp}
+                onMouseEnter={() => setHover(null)}
+                onClick={(e) => e.stopPropagation()}
+                className="group absolute left-0 z-20 flex w-[18px] cursor-ew-resize items-center justify-start pl-[3px] touch-none"
+              >
+                <span
+                  className={`relative flex h-full w-px items-center justify-center bg-[#465fff] transition-opacity ${
+                    resizingEdge === "left"
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100"
+                  }`}
+                >
+                  <span className="absolute top-1/2 left-1/2 h-7 w-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#465fff]" />
+                </span>
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Arrastrar para ajustar mes final"
+                title="Arrastrar para ajustar mes final"
+                style={{ top: PAD.top, bottom: PAD.bottom }}
+                onPointerDown={(e) => handleResizePointerDown("right", e)}
+                onPointerMove={handleResizePointerMove}
+                onPointerUp={handleResizePointerUp}
+                onPointerCancel={handleResizePointerUp}
+                onMouseEnter={() => setHover(null)}
+                onClick={(e) => e.stopPropagation()}
+                className="group absolute right-0 z-20 flex w-[18px] cursor-ew-resize items-center justify-end pr-[3px] touch-none"
+              >
+                <span
+                  className={`relative flex h-full w-px items-center justify-center bg-[#465fff] transition-opacity ${
+                    resizingEdge === "right"
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100"
+                  }`}
+                >
+                  <span className="absolute top-1/2 left-1/2 h-7 w-[5px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#465fff]" />
+                </span>
+              </div>
+            </>
+          )}
 
           {isFullscreenChrome && hd && (
             <div
